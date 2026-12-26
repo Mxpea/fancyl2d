@@ -1,19 +1,14 @@
 package com.aurelith.fancyl2d.client;
 
-import com.google.gson.JsonObject;
+import java.lang.foreign.MemorySegment;
 
-record Live2DSettings(String model, double scale, double follow, boolean idle, double sway, int fps) {
-    static final Live2DSettings DEFAULT = new Live2DSettings(ModelSource.DEFAULT_ID, 1, 0.65, true, 0, 60);
+record Live2DSettings(String model, double scale, double follow, boolean idle, double sway, int fps,
+                      double blinksPerMinute, boolean interactive) {
+    static final Live2DSettings DEFAULT = new Live2DSettings(ModelSource.DEFAULT_ID, 1, 0.65, true, 0, 60, 15, false);
 
-    JsonObject pageConfig(String modelUrl) {
-        var config = new JsonObject();
-        config.addProperty("model", modelUrl);
-        config.addProperty("scale", scale);
-        config.addProperty("follow", follow);
-        config.addProperty("idle", idle);
-        config.addProperty("sway", sway);
-        config.addProperty("fps", fps);
-        return config;
+    void writeToNativeConfig(MemorySegment segment) {
+        Fl2dNative.writeConfig(segment, (float) scale, (float) follow, (float) sway,
+            (float) blinksPerMinute, idle, interactive);
     }
 
     static double number(String input, double fallback, double min, double max) {

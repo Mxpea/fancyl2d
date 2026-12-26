@@ -17,6 +17,10 @@ final class Live2DElement extends AbstractElement {
     boolean idle = Live2DSettings.DEFAULT.idle();
     double sway = Live2DSettings.DEFAULT.sway();
     int fps = Live2DSettings.DEFAULT.fps();
+    double blinksPerMinute = Live2DSettings.DEFAULT.blinksPerMinute();
+    boolean interactive = Live2DSettings.DEFAULT.interactive();
+    Live2DEntrance entrance = Live2DEntrance.DEFAULT;
+    int slideDurationMs = Live2DEntrance.DEFAULT_SLIDE_MS;
     private Live2DSessions.Key attachedKey;
     private Live2DSession attached;
     private Live2DSettings failedSettings;
@@ -28,7 +32,9 @@ final class Live2DElement extends AbstractElement {
         baseHeight = 200;
     }
 
-    Live2DSettings settings() { return new Live2DSettings(model, scale, follow, idle, sway, fps); }
+    Live2DSettings settings() {
+        return new Live2DSettings(model, scale, follow, idle, sway, fps, blinksPerMinute, interactive);
+    }
 
     private Live2DSessions.Key sessionKey() {
         var layout = getParentLayout();
@@ -50,18 +56,17 @@ final class Live2DElement extends AbstractElement {
         if (width <= 0 || height <= 0) { detach(); return; }
         var key = sessionKey();
         var settings = settings();
-        if (error != null && settings.equals(failedSettings)) { placeholder(graphics, error); return; }
+        if (error != null && settings.equals(failedSettings)) { drawError(graphics, error); return; }
         if (model.isBlank()) {
             detach();
             Live2DSessions.discard(key);
-            placeholder(graphics, "fancyl2d.no_model");
             return;
         }
-        var unavailable = BrowserAvailability.unavailableMessage();
-        if (unavailable != null) {
+        var runtimeStatus = NativeRuntime.status();
+        if (runtimeStatus != Live2DLoadStatus.READY) {
             detach();
             Live2DSessions.discard(key);
-            placeholder(graphics, unavailable);
+            drawError(graphics, runtimeStatus.errorMessage);
             return;
         }
 
@@ -70,30 +75,22 @@ final class Live2DElement extends AbstractElement {
         int h = Math.max(1, (int) Math.round(height * pixelScale));
         try {
             if (attachedKey != null && !key.equals(attachedKey)) detach();
-            if (!Live2DSessions.canReuse(key, settings)) {
-                String coreStatus = CubismCoreDownload.unavailableMessage();
-                if (coreStatus != null) {
-                    detach();
-                    Live2DSessions.discard(key);
-                    placeholder(graphics, coreStatus);
-                    return;
-                }
-            }
-            attached = Live2DSessions.acquire(key, this, settings, w, h);
+            attached = Live2DSessions.acquire(key, this, settings);
             attachedKey = key;
             if (attached.failed()) {
-                FancyL2D.LOGGER.warn("Live2D page failed or timed out for {}", model);
+                FancyL2D.LOGGER.warn("Live2D model failed or timed out for {}", model);
                 fail(key, settings, "fancyl2d.load_error");
             } else if (attached.ready()) {
-                // A resize or repaint may defer the texture, but the model has already loaded.
-                attached.render(graphics, getAbsoluteX(), getAbsoluteY(), width, height, opacity, w, h, mouseX, mouseY);
+                // A resize may defer drawing until the new FBO is ready.
+                attached.render(graphics, getAbsoluteX(), getAbsoluteY(), width, height, opacity, w, h, mouseX, mouseY,
+                    entrance, slideDurationMs);
                 return;
             }
         } catch (IOException | RuntimeException | LinkageError failure) {
             FancyL2D.LOGGER.warn("Could not render Live2D model {}", model, failure);
             fail(key, settings, "fancyl2d.load_error");
         }
-        placeholder(graphics, error != null && settings.equals(failedSettings) ? error : "fancyl2d.loading");
+        if (settings.equals(failedSettings)) drawError(graphics, error);
     }
 
     static double surfaceScale(int width, int height, int maxSurface) {
@@ -101,12 +98,20 @@ final class Live2DElement extends AbstractElement {
         return Math.min(guiScale, maxSurface / (double) Math.max(width, height));
     }
 
-    void placeholder(GuiGraphicsExtractor graphics, String key) {
+    void drawError(GuiGraphicsExtractor graphics, String key) {
+        if (key != null) drawMessage(graphics, key, false);
+    }
+
+    void drawEditorPlaceholder(GuiGraphicsExtractor graphics) {
+        drawMessage(graphics, "fancyl2d.preview", true);
+    }
+
+    private void drawMessage(GuiGraphicsExtractor graphics, String key, boolean background) {
         int x = getAbsoluteX(), y = getAbsoluteY(), w = getAbsoluteWidth(), h = getAbsoluteHeight();
         if (w <= 0 || h <= 0) return;
         graphics.enableScissor(x, y, x + w, y + h);
         try {
-            graphics.fill(x, y, x + w, y + h, 0x80302b47);
+            if (background) graphics.fill(x, y, x + w, y + h, 0x80302b47);
             graphics.centeredText(Minecraft.getInstance().font, Component.translatable(key), x + w / 2, y + (h - 8) / 2, 0xffe9e0ff);
         } finally {
             graphics.disableScissor();

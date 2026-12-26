@@ -26,7 +26,17 @@ sourceSets.main.resources {
 }
 
 repositories {
-    // Add here additional repositories if required by some of the dependencies below.
+    exclusiveContent {
+        forRepository {
+            maven {
+                name = 'Modrinth'
+                url = 'https://api.modrinth.com/maven'
+            }
+        }
+        filter {
+            includeGroup 'maven.modrinth'
+        }
+    }
 }
 
 base {
@@ -110,46 +120,53 @@ configurations {
 }
 
 // Local development dependencies; the finished mod never packages these JARs.
-def fancyMenuJar = files('libs/fancymenu_neoforge_3.11.0_MC_26.1.2.jar')
-def rinkuJar = files('libs/rinku_neoforge_3.0.4_MC_26.1.2.jar')
-def extractRinkuApi = tasks.register('extractRinkuApi', Sync) {
-    from(zipTree(rinkuJar.singleFile)) {
-        include 'META-INF/jarjar/de.keksuccino.rinku-neoforge-3.0.4-26.1.2-mod.jar'
-        eachFile { path = name }
-        includeEmptyDirs = false
+// CI resolves FancyMenu from Modrinth Maven when /libs/ is absent.
+def localFancyMenu = file('libs/fancymenu_neoforge_3.11.0_MC_26.1.2.jar')
+def localMelody = file('libs/melody_neoforge_1.0.16_MC_26.1.1.jar')
+def localKonkrete = file('libs/konkrete_neoforge_1.10.1_MC_26.1.1.jar')
+
+def lwjglNatives = {
+    def os = System.getProperty('os.name').toLowerCase(Locale.ROOT)
+    def arch = System.getProperty('os.arch').toLowerCase(Locale.ROOT)
+    if (os.contains('win')) return 'natives-windows'
+    if (os.contains('linux')) return 'natives-linux'
+    if (os.contains('mac') || os.contains('darwin')) {
+        return (arch.contains('aarch64') || arch.contains('arm64')) ? 'natives-macos-arm64' : 'natives-macos'
     }
-    into layout.buildDirectory.dir('rinku-api')
-}
+    return null
+}()
 
 dependencies {
     testImplementation 'org.junit.jupiter:junit-jupiter:5.13.4'
     testImplementation 'com.google.code.gson:gson:2.13.2'
+    testImplementation 'org.lwjgl:lwjgl:3.4.1'
+    testImplementation 'org.lwjgl:lwjgl-glfw:3.4.1'
+    if (lwjglNatives != null) {
+        testRuntimeOnly "org.lwjgl:lwjgl:3.4.1:${lwjglNatives}"
+        testRuntimeOnly "org.lwjgl:lwjgl-glfw:3.4.1:${lwjglNatives}"
+    }
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.13.4'
-    compileOnly fancyMenuJar
-    compileOnly files(extractRinkuApi.map { it.destinationDir.toPath().resolve('de.keksuccino.rinku-neoforge-3.0.4-26.1.2-mod.jar').toFile() }).builtBy(extractRinkuApi)
-    localRuntime fancyMenuJar
-    if (!providers.gradleProperty('withoutRinku').isPresent()) localRuntime rinkuJar
-    localRuntime files('libs/melody_neoforge_1.0.16_MC_26.1.1.jar', 'libs/konkrete_neoforge_1.10.1_MC_26.1.1.jar')
+    if (localFancyMenu.exists()) {
+        compileOnly files(localFancyMenu)
+        localRuntime files(localFancyMenu)
+    } else {
+        compileOnly 'maven.modrinth:fancymenu:3.11.0-26.1.2-neoforge'
+    }
+    if (localMelody.exists()) {
+        localRuntime files(localMelody)
+    }
+    if (localKonkrete.exists()) {
+        localRuntime files(localKonkrete)
+    }
 }
 
-tasks.named('test', Test) { useJUnitPlatform() }
+tasks.named('test', Test) {
+    useJUnitPlatform()
+    jvmArgs '--enable-native-access=ALL-UNNAMED'
+}
 
-def pnpmCommand = System.getProperty('os.name').toLowerCase(Locale.ROOT).contains('windows') ? ['cmd.exe', '/d', '/c', 'pnpm.cmd'] : ['pnpm']
-def webInstall = tasks.register('webInstall', Exec) {
-    workingDir 'web'
-    commandLine pnpmCommand + ['install', '--frozen-lockfile']
-    inputs.files('web/package.json', 'web/pnpm-lock.yaml', 'web/pnpm-workspace.yaml')
-    outputs.dir('web/node_modules')
-}
-def webBuild = tasks.register('webBuild', Exec) {
-    dependsOn webInstall
-    workingDir 'web'
-    commandLine pnpmCommand + ['run', 'build']
-    inputs.files('web/package.json', 'web/pnpm-lock.yaml', 'web/build.mjs', 'web/index.html', 'web/main.js', 'web/page.css')
-    outputs.dir('web/dist')
-}
 tasks.named('processResources', ProcessResources) {
-    from(webBuild) { into 'fancyl2d/web' }
+    from('native/dist') { into 'META-INF/natives' }
 }
 // This block of code expands all declared replace properties in the specified resource targets.
 // A missing property will result in an error. Properties are expanded using ${} Groovy notation.

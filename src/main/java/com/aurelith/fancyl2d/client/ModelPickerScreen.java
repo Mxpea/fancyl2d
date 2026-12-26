@@ -7,12 +7,15 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.function.Consumer;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
@@ -20,7 +23,7 @@ import net.minecraft.network.chat.Component;
 final class ModelPickerScreen extends Screen {
     private final Screen parent;
     private final Consumer<String> select;
-    private final List<String> models;
+    private final List<ModelChoice> models;
     private final boolean scanFailed;
     private int page;
     private String query = "";
@@ -31,11 +34,13 @@ final class ModelPickerScreen extends Screen {
     private int pageCount;
     private int resultCount;
 
+    private record ModelChoice(String path, String name) {}
+
     ModelPickerScreen(Screen parent, Consumer<String> select) {
         super(Component.translatable("fancyl2d.choose_model"));
         this.parent = parent;
         this.select = select;
-        List<String> found = List.of();
+        List<ModelChoice> found = List.of();
         boolean failed = false;
         try {
             found = findModels();
@@ -43,29 +48,30 @@ final class ModelPickerScreen extends Screen {
             FancyL2D.LOGGER.warn("Could not list Live2D models", ex);
             failed = true;
         }
-        var available = new ArrayList<String>(found.size() + 1);
-        available.add(ModelSource.DEFAULT_ID);
+        var available = new ArrayList<ModelChoice>(found.size() + 1);
+        available.add(new ModelChoice(ModelSource.DEFAULT_ID, Component.translatable("fancyl2d.builtin_aurelith").getString()));
         available.addAll(found);
         models = List.copyOf(available);
         scanFailed = failed;
     }
 
-    private static List<String> findModels() throws IOException {
-        if (!Files.exists(Live2DPage.MODELS)) return List.of();
-        Path root = Live2DPage.MODELS.toRealPath();
+    private static List<ModelChoice> findModels() throws IOException {
+        Path modelsDir = Live2DPaths.modelsDir();
+        if (!Files.exists(modelsDir)) return List.of();
+        Path root = modelsDir.toRealPath();
         try (var files = Files.walk(root)) {
             return files.filter(path -> path.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".model3.json"))
                 .filter(path -> Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS))
                 .map(path -> root.relativize(path).toString().replace('\\', '/'))
-                .filter(path -> {
+                .map(path -> {
                     try {
-                        ContainedFile.resolve(root, path);
-                        return true;
+                        return new ModelChoice(path, ModelDisplayName.read(ContainedFile.resolve(root, path)));
                     } catch (IOException ex) {
-                        return false;
+                        return null;
                     }
                 })
-                .sorted(String.CASE_INSENSITIVE_ORDER.thenComparing(String::compareTo))
+                .filter(Objects::nonNull)
+                .sorted(Comparator.comparing(ModelChoice::name, String.CASE_INSENSITIVE_ORDER).thenComparing(ModelChoice::path))
                 .toList();
         }
     }
@@ -94,14 +100,11 @@ final class ModelPickerScreen extends Screen {
         refresh();
     }
 
-    private String label(String path) {
-        return ModelSource.DEFAULT_ID.equals(path) ? Component.translatable("fancyl2d.builtin_dragon").getString() : path;
-    }
-
-    private List<String> matches() {
+    private List<ModelChoice> matches() {
         String normalized = query.strip().toLowerCase(Locale.ROOT);
         return normalized.isEmpty() ? models : models.stream()
-            .filter(path -> path.toLowerCase(Locale.ROOT).contains(normalized) || label(path).toLowerCase(Locale.ROOT).contains(normalized)).toList();
+            .filter(model -> model.path().toLowerCase(Locale.ROOT).contains(normalized)
+                || model.name().toLowerCase(Locale.ROOT).contains(normalized)).toList();
     }
 
     private void refresh() {
@@ -113,9 +116,9 @@ final class ModelPickerScreen extends Screen {
             int index = page * rows.length + i;
             rows[i].visible = index < resultCount;
             if (rows[i].visible) {
-                String path = results.get(index);
-                rows[i].setMessage(Component.literal(font.plainSubstrByWidth(label(path), rows[i].getWidth() - 12)));
-                rows[i].setTooltip(net.minecraft.client.gui.components.Tooltip.create(Component.literal(label(path))));
+                var model = results.get(index);
+                rows[i].setMessage(Component.literal(font.plainSubstrByWidth(model.name(), rows[i].getWidth() - 12)));
+                rows[i].setTooltip(Tooltip.create(Component.literal(model.name() + "\n" + model.path())));
             }
         }
         previous.active = page > 0;
@@ -126,7 +129,7 @@ final class ModelPickerScreen extends Screen {
         var results = matches();
         int position = page * rows.length + index;
         if (position < results.size()) {
-            select.accept(results.get(position));
+            select.accept(results.get(position).path());
             onClose();
         }
     }

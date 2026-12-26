@@ -1,0 +1,112 @@
+#ifndef FL2D_H_
+#define FL2D_H_
+
+#include <stdint.h>
+
+#if defined(_WIN32)
+  #if defined(FL2D_BUILDING_DLL)
+    #define FL2D_API __declspec(dllexport)
+  #else
+    #define FL2D_API __declspec(dllimport)
+  #endif
+#elif defined(__GNUC__) || defined(__clang__)
+  #define FL2D_API __attribute__((visibility("default")))
+#else
+  #define FL2D_API
+#endif
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* 24-byte packed configuration struct (no internal padding). */
+typedef struct Fl2dConfig {
+    float scale;
+    float follow;
+    float sway;
+    float blinks_per_minute;
+    int32_t idle;
+    int32_t interactive;
+} Fl2dConfig;
+
+/**
+ * Initialize GLAD (using the host context's proc loader), dynamically load
+ * Live2DCubismCore, and start Cubism Framework.
+ * Must be called on the render thread with an active OpenGL 3.3+ Core context.
+ * Returns 0 on success, non-zero on error (check fl2d_last_error()).
+ */
+FL2D_API int32_t fl2d_init(void* gl_get_proc_address, const char* core_lib_path);
+
+/**
+ * Load a model's files and decode textures on the CPU.
+ * Performs ZERO OpenGL calls; safe to invoke on a background thread.
+ * Returns an opaque handle on success, or NULL on error.
+ */
+FL2D_API void* fl2d_create_model(const char* model_dir, const char* model_json_name);
+
+/**
+ * Update runtime configuration for a model instance.
+ */
+FL2D_API void fl2d_set_config(void* handle, const Fl2dConfig* config);
+
+/**
+ * Start entrance inertia pose offset (from_x, from_y in {-1, 0, 1}).
+ */
+FL2D_API void fl2d_start_entrance(void* handle, int32_t from_x, int32_t from_y, int32_t duration_ms);
+
+/**
+ * Create or resize the model's offscreen RGBA8 framebuffer and texture.
+ * Also performs lazy GL upload of decoded model textures on first call.
+ * Must be called on the render thread.
+ * Returns the OpenGL texture ID, or 0 on error.
+ */
+FL2D_API uint32_t fl2d_resize_fbo(void* handle, int32_t width, int32_t height);
+
+/**
+ * Advance motion, expression, look, breath, physics, entrance inertia, blink,
+ * and click-reaction timers by delta_seconds (clamped to [0, 0.1]).
+ */
+FL2D_API void fl2d_update(void* handle, float delta_seconds);
+
+/**
+ * Set normalized look target coordinates in [-1.0, 1.0].
+ */
+FL2D_API void fl2d_set_dragging(void* handle, float x, float y);
+
+/**
+ * Perform hit testing in normalized element coordinates [-1.0, 1.0] and
+ * trigger a matching Tap motion/expression, or fall back to squash+blink
+ * reaction when interactive mode is enabled.
+ * Returns 1 if a hit or reaction was triggered, 0 otherwise.
+ */
+FL2D_API int32_t fl2d_on_tap(void* handle, float x, float y);
+
+/**
+ * Render the model (including clipping masks and blend offscreens) into its
+ * offscreen FBO. Saves and restores all modified OpenGL state.
+ * Must be called on the render thread.
+ */
+FL2D_API void fl2d_render(void* handle);
+
+/**
+ * Destroy a model instance and release its GL and CPU resources.
+ * Must be called on the render thread if GL resources were initialized.
+ */
+FL2D_API void fl2d_destroy_model(void* handle);
+
+/**
+ * Release shared shader/GL resources, dispose Cubism Framework, and unload
+ * Live2DCubismCore. Call on the render thread after destroying all models.
+ */
+FL2D_API void fl2d_shutdown(void);
+
+/**
+ * Return the last error message recorded on the calling thread. Never NULL.
+ */
+FL2D_API const char* fl2d_last_error(void);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* FL2D_H_ */

@@ -2,100 +2,124 @@ package com.aurelith.fancyl2d.client;
 
 import com.aurelith.fancyl2d.FancyL2D;
 import java.io.IOException;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.screens.Screen;
 
-/** Owns one page/CEF pair independently of the lifetime of a FancyMenu element object. */
+/** Owns one native Live2D instance independently of the lifetime of a FancyMenu element object. */
 final class Live2DSession implements AutoCloseable {
     private static final long LOAD_TIMEOUT = 30_000_000_000L;
     final Live2DSettings settings;
-    private final Live2DPage page;
-    private final BrowserView view;
+    private final NativeLive2DInstance instance;
     private final long started = System.nanoTime();
-    private int pixelWidth;
-    private int pixelHeight;
-    private long lastCursor;
+    private long entranceStart;
+    private boolean entranceStarted;
     private double lastX = Double.NaN;
     private double lastY = Double.NaN;
     private Live2DElement owner;
-    private boolean running = true; // The page starts its tickers as it loads.
+    private DrawnArea drawnArea;
+
+    private record DrawnArea(Screen screen, int x, int y, int width, int height) {
+        boolean contains(Screen clickedScreen, double mouseX, double mouseY) {
+            return screen == clickedScreen && mouseX >= x && mouseX < x + (double) width
+                && mouseY >= y && mouseY < y + (double) height;
+        }
+    }
+
+    private boolean running = true;
     private boolean closed;
 
-    Live2DSession(Live2DSettings settings, int width, int height) throws IOException {
+    Live2DSession(Live2DSettings settings) throws IOException {
         this.settings = settings;
-        var source = ModelSource.resolve(Live2DPage.MODELS, settings.model());
-        page = new Live2DPage(source, settings);
-        try {
-            view = new RinkuView(page.url(), width, height, settings.fps());
-        } catch (RuntimeException | LinkageError failure) {
-            page.close();
-            throw failure;
-        }
-        pixelWidth = width;
-        pixelHeight = height;
-        FancyL2D.LOGGER.debug("Opened Live2D browser for {} ({} FPS requested)", settings.model(), settings.fps());
+        var source = ModelSource.resolve(Live2DPaths.modelsDir(), settings.model());
+        this.instance = new NativeLive2DInstance(source, settings);
+        FancyL2D.LOGGER.debug("Opened native Live2D session for {} ({} FPS target)", settings.model(), settings.fps());
     }
 
     boolean isOwnedBy(Live2DElement element) { return owner == element; }
 
     void attach(Live2DElement element) {
         owner = element;
+        drawnArea = null;
         lastX = lastY = Double.NaN;
     }
 
     void detach(Live2DElement element) {
-        if (owner == element) owner = null;
+        if (owner == element) {
+            owner = null;
+            drawnArea = null;
+        }
     }
 
-    boolean ready() { return page.status() == Live2DPage.Status.READY; }
+    boolean ready() { return instance.ready(); }
 
     boolean failed() {
-        return page.status() == Live2DPage.Status.ERROR
-            || (page.status() == Live2DPage.Status.LOADING && System.nanoTime() - started > LOAD_TIMEOUT);
+        return instance.failed() || (!instance.ready() && System.nanoTime() - started > LOAD_TIMEOUT);
     }
 
     void updateAnimation(boolean keepHidden) {
-        if (page.status() != Live2DPage.Status.READY) return;
+        if (!instance.ready()) return;
         boolean shouldRun = owner != null && !keepHidden;
         if (shouldRun != running) {
-            view.setAnimating(shouldRun);
+            instance.setAnimating(shouldRun);
             running = shouldRun;
         }
     }
 
     void render(GuiGraphicsExtractor graphics, int x, int y, int width, int height, float opacity,
-                   int surfaceWidth, int surfaceHeight, int mouseX, int mouseY) {
-        if (surfaceWidth != pixelWidth || surfaceHeight != pixelHeight) {
-            view.resize(surfaceWidth, surfaceHeight);
-            pixelWidth = surfaceWidth;
-            pixelHeight = surfaceHeight;
-        }
+                int surfaceWidth, int surfaceHeight, int mouseX, int mouseY, Live2DEntrance entrance, int slideDurationMs) {
         if (!ready()) return;
         updateAnimation(false);
+        long now = System.nanoTime();
+        var frame = entrance.frame(entranceStarted ? now - entranceStart : 0, width, height, slideDurationMs);
+        x += frame.x();
+        y += frame.y();
+        opacity *= frame.alpha();
         if (settings.follow() > 0) {
-            double targetX = Math.clamp(2.0 * (mouseX - x) / width - 1, -1, 1);
-            double targetY = Math.clamp(1 - 2.0 * (mouseY - y) / height, -1, 1);
-            long now = System.nanoTime();
-            if ((targetX != lastX || targetY != lastY) && now - lastCursor >= 1_000_000_000L / Math.min(settings.fps(), 60)) {
-                view.focus(targetX, targetY);
-                lastCursor = now;
+            double targetX = Math.clamp(2.0 * (mouseX - x) / width - 1.0, -1.0, 1.0);
+            double targetY = Math.clamp(1.0 - 2.0 * (mouseY - y) / height, -1.0, 1.0);
+            if (targetX != lastX || targetY != lastY) {
+                instance.setDragging((float) targetX, (float) targetY);
                 lastX = targetX;
                 lastY = targetY;
             }
         }
-        view.draw(graphics, x, y, width, height, opacity);
+        boolean drawn = instance.renderAndDraw(graphics, x, y, width, height, surfaceWidth, surfaceHeight, opacity);
+        if (drawn && !entranceStarted) {
+            entranceStart = now;
+            entranceStarted = true;
+            entrance.startPose(instance, slideDurationMs);
+        }
+        if (settings.interactive()) {
+            drawnArea = drawn && opacity > 0 ? new DrawnArea(Minecraft.getInstance().screen, x, y, width, height) : null;
+        }
     }
 
-    @Override public void close() {
+    void replayEntrance() { entranceStarted = false; }
+
+    void reactToClick(Screen screen, double mouseX, double mouseY) {
+        if (owner == null || drawnArea == null || !ready() || !drawnArea.contains(screen, mouseX, mouseY)
+            || !owner.shouldRender() || !owner.isScreenPointVisibleInContainer(mouseX, mouseY)) return;
+        try {
+            float normX = (float) Math.clamp(2.0 * (mouseX - drawnArea.x()) / drawnArea.width() - 1.0, -1.0, 1.0);
+            float normY = (float) Math.clamp(1.0 - 2.0 * (mouseY - drawnArea.y()) / drawnArea.height(), -1.0, 1.0);
+            instance.onTap(normX, normY);
+        } catch (RuntimeException | LinkageError failure) {
+            FancyL2D.LOGGER.warn("Could not send click to Live2D model {}", settings.model(), failure);
+        }
+    }
+
+    @Override
+    public void close() {
         if (closed) return;
         closed = true;
         owner = null;
         try {
-            view.close();
+            instance.close();
         } catch (RuntimeException | LinkageError failure) {
-            FancyL2D.LOGGER.warn("Could not close Live2D browser", failure);
+            FancyL2D.LOGGER.warn("Could not close native Live2D session", failure);
         } finally {
-            page.close();
-            FancyL2D.LOGGER.debug("Closed Live2D browser session for {}", settings.model());
+            FancyL2D.LOGGER.debug("Closed native Live2D session for {}", settings.model());
         }
     }
 }

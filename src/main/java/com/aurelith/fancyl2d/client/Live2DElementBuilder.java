@@ -14,22 +14,32 @@ final class Live2DElementBuilder extends ElementBuilder<Live2DElement, Live2DEdi
 
     @Override public Live2DElement deserializeElement(SerializedElement input) {
         var element = buildDefaultInstance();
-        element.model = Objects.requireNonNullElse(input.getValue("live2d_model"), Live2DSettings.DEFAULT.model());
+        element.model = ModelSource.normalizeId(Objects.requireNonNullElse(input.getValue("live2d_model"), Live2DSettings.DEFAULT.model()));
         element.scale = Live2DSettings.number(input.getValue("live2d_scale"), 1, 0.1, 5);
         element.follow = Live2DSettings.number(input.getValue("live2d_follow"), 0.65, 0, 1);
         element.idle = deserializeBoolean(true, input.getValue("live2d_idle"));
         element.sway = Live2DSettings.number(input.getValue("live2d_sway"), Live2DSettings.DEFAULT.sway(), 0, 1);
         element.fps = Live2DSettings.frameRate(input.getValue("live2d_fps"), Live2DSettings.DEFAULT.fps());
+        double defaultBlinkRate = element.idle ? Live2DSettings.DEFAULT.blinksPerMinute() : 0;
+        element.blinksPerMinute = Live2DSettings.number(input.getValue("live2d_blink_rate"), defaultBlinkRate, 0, 60);
+        element.interactive = deserializeBoolean(Live2DSettings.DEFAULT.interactive(), input.getValue("live2d_interactive"));
+        element.entrance = Live2DEntrance.fromId(input.getValue("live2d_entrance"));
+        element.slideDurationMs = Live2DEntrance.slideDuration(input.getValue("live2d_slide_duration_ms"),
+            Live2DEntrance.DEFAULT_SLIDE_MS);
         return element;
     }
 
     @Override protected SerializedElement serializeElement(Live2DElement element, SerializedElement output) {
-        output.putProperty("live2d_model", element.model);
+        output.putProperty("live2d_model", ModelSource.normalizeId(element.model));
         output.putProperty("live2d_scale", element.scale);
         output.putProperty("live2d_follow", element.follow);
         output.putProperty("live2d_idle", element.idle);
         output.putProperty("live2d_sway", element.sway);
         output.putProperty("live2d_fps", element.fps);
+        output.putProperty("live2d_blink_rate", element.blinksPerMinute);
+        output.putProperty("live2d_interactive", element.interactive);
+        output.putProperty("live2d_entrance", element.entrance.id);
+        output.putProperty("live2d_slide_duration_ms", element.slideDurationMs);
         return output;
     }
 

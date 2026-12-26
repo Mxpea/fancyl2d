@@ -32,11 +32,11 @@ final class Live2DEditorPreview {
     static void render(Live2DElement element, GuiGraphicsExtractor graphics, int mouseX, int mouseY) {
         var current = LayoutEditorScreen.getCurrentInstance();
         if (current == null || !selected(current, element) || Minecraft.getInstance().screen != current) {
-            element.placeholder(graphics, "fancyl2d.preview");
+            element.drawEditorPlaceholder(graphics);
             return;
         }
         String message = renderSelected(element, graphics, mouseX, mouseY);
-        if (message != null) element.placeholder(graphics, message);
+        element.drawError(graphics, message);
     }
 
     private static String renderSelected(Live2DElement element, GuiGraphicsExtractor graphics, int mouseX, int mouseY) {
@@ -45,12 +45,12 @@ final class Live2DEditorPreview {
         if (width <= 0 || height <= 0) return null;
         var settings = element.settings();
         if (session != null && !session.settings.equals(settings)) closeSession();
-        if (settings.model().isBlank()) return "fancyl2d.no_model";
+        if (settings.model().isBlank()) return null;
         if (settings.equals(failedSettings)) return "fancyl2d.load_error";
-        String unavailable = BrowserAvailability.unavailableMessage();
-        if (unavailable != null) {
+        var runtimeStatus = NativeRuntime.status();
+        if (runtimeStatus != Live2DLoadStatus.READY) {
             closeSession();
-            return unavailable;
+            return runtimeStatus.errorMessage;
         }
 
         double scale = Live2DElement.surfaceScale(width, height, MAX_PREVIEW_SURFACE);
@@ -58,9 +58,7 @@ final class Live2DEditorPreview {
         int surfaceHeight = Math.max(1, (int) Math.round(height * scale));
         try {
             if (session == null) {
-                String coreStatus = CubismCoreDownload.unavailableMessage();
-                if (coreStatus != null) return coreStatus;
-                session = new Live2DSession(settings, surfaceWidth, surfaceHeight);
+                session = new Live2DSession(settings);
             }
             if (session.failed()) {
                 FancyL2D.LOGGER.warn("Live2D editor preview failed or timed out for {}", settings.model());
@@ -70,9 +68,9 @@ final class Live2DEditorPreview {
             }
             lastRender = System.nanoTime();
             if (!session.isOwnedBy(element)) session.attach(element);
-            if (!session.ready()) return "fancyl2d.loading";
+            if (!session.ready()) return null;
             session.render(graphics, element.getAbsoluteX(), element.getAbsoluteY(), width, height, 1,
-                surfaceWidth, surfaceHeight, mouseX, mouseY);
+                surfaceWidth, surfaceHeight, mouseX, mouseY, element.entrance, element.slideDurationMs);
             return null;
         } catch (IOException | RuntimeException | LinkageError failure) {
             closeSession();
@@ -80,6 +78,16 @@ final class Live2DEditorPreview {
             FancyL2D.LOGGER.warn("Could not render Live2D editor preview for {}", settings.model(), failure);
             return "fancyl2d.load_error";
         }
+    }
+
+    static void reactToClick(LayoutEditorScreen clickedEditor, double mouseX, double mouseY) {
+        if (editor == clickedEditor && session != null && System.nanoTime() - lastRender <= RENDER_GRACE) {
+            session.reactToClick(clickedEditor, mouseX, mouseY);
+        }
+    }
+
+    static void replayEntrance(LayoutEditorScreen layoutEditor, Live2DElement element) {
+        if (session != null && selected(layoutEditor, element)) session.replayEntrance();
     }
 
     static void tick() {

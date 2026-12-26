@@ -1,0 +1,131 @@
+#pragma once
+
+#include "fl2d.h"
+#include "renderer_gl33.hpp"
+
+#include <CubismFramework.hpp>
+#include <Id/CubismId.hpp>
+#include <Math/CubismMatrix44.hpp>
+#include <Model/CubismUserModel.hpp>
+#include <Motion/ACubismMotion.hpp>
+
+#include <cstdint>
+#include <map>
+#include <mutex>
+#include <random>
+#include <string>
+#include <vector>
+
+namespace fl2d {
+
+namespace Csm = Live2D::Cubism::Framework;
+
+struct PendingTexture {
+    uint32_t index = 0;
+    int width = 0;
+    int height = 0;
+    std::vector<uint8_t> rgba_premultiplied;
+};
+
+struct HitAreaEntry {
+    std::string name;
+    Csm::CubismIdHandle drawable_id = nullptr;
+};
+
+struct InertiaChannel {
+    int32_t param_index = -1;
+    float min_val = 0.0f;
+    float max_val = 0.0f;
+    float default_val = 0.0f;
+    float amount = 0.0f;
+};
+
+class FancyL2DModel : public Csm::CubismUserModel {
+public:
+    FancyL2DModel();
+    ~FancyL2DModel() override;
+
+    // CPU-only load. Safe to call on a background thread; makes ZERO GL calls.
+    bool LoadFromDisk(
+        const char* model_dir_utf8,
+        const char* model_json_name_utf8,
+        std::mutex& framework_mutex,
+        std::string& err);
+
+    void SetConfig(const Fl2dConfig& config);
+    void StartEntrance(int32_t from_x, int32_t from_y, int32_t duration_ms);
+    void SetDragging(float x, float y) override;
+    void Update(float delta_seconds);
+    int32_t OnTap(float x, float y);
+
+    // Render-thread only (caller must hold GlStateGuard).
+    uint32_t ResizeFbo(int32_t width, int32_t height, std::string& err);
+    void Render(std::string& err);
+    void DestroyGlResources();
+
+private:
+    bool EnsureGlResources(std::string& err);
+    Csm::CubismMatrix44 ComputeMvp(float* out_bottom_offset_px = nullptr) const;
+    void StartRandomMotion(const std::string& group, Csm::csmInt32 priority);
+    void StartExpression(const std::string& name);
+    float NextBlinkInterval();
+    void ApplyInertiaChannel(const InertiaChannel& ch, float value);
+    void UpdateEntranceState();
+    static const float* LegwearVertexHook(void* user_data, int32_t drawable_index, const float* original, int32_t vertex_count);
+
+    Fl2dConfig config_{1.0f, 0.65f, 0.0f, 15.0f, 1, 0};
+
+    // CPU assets pending upload on the render thread.
+    std::vector<PendingTexture> pending_textures_;
+    std::vector<GLuint> uploaded_textures_;
+    bool gl_initialized_ = false;
+    bool textures_uploaded_ = false;
+
+    // Model offscreen target.
+    RenderTargetGL33 fbo_;
+    int32_t fbo_width_ = 0;
+    int32_t fbo_height_ = 0;
+
+    // Loaded motions & expressions (owned, deleted in destructor).
+    std::map<std::string, std::vector<Csm::ACubismMotion*>> motions_;
+    std::map<std::string, Csm::ACubismMotion*> expressions_;
+    std::vector<HitAreaEntry> hit_areas_;
+
+    // Canvas info from csmReadCanvasInfo.
+    float canvas_width_px_ = 1.0f;
+    float canvas_height_px_ = 1.0f;
+    float origin_x_px_ = 0.5f;
+    float origin_y_px_ = 0.5f;
+    float pixels_per_unit_ = 1.0f;
+
+    // Animation state matching web/main.js and web/entrance-inertia.js.
+    double elapsed_time_ = 0.0;
+    double sway_time_ = 0.0;
+    double click_started_ = -100.0;
+    double blink_started_ = -100.0;
+    double next_blink_ = 100.0;
+    std::vector<int32_t> eye_param_indices_;
+    std::mt19937 rng_;
+
+    // Entrance inertia state.
+    double entrance_started_ = -100.0;
+    double entrance_duration_ = 1.0;
+    int32_t entrance_dir_x_ = 0;
+    int32_t entrance_dir_y_ = 0;
+    float leg_x_ = 0.0f;
+    float leg_y_ = 0.0f;
+    int32_t leg_drawable_index_ = -1;
+    std::vector<float> leg_moved_vertices_;
+    InertiaChannel head_roll_;
+    InertiaChannel head_pitch_;
+    InertiaChannel arm_l_;
+    InertiaChannel arm_r_;
+
+    // Last drag input.
+    float drag_x_ = 0.0f;
+    float drag_y_ = 0.0f;
+    bool has_model_ = false;
+    std::mutex state_mutex_;
+};
+
+} // namespace fl2d

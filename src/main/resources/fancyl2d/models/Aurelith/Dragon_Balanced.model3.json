@@ -1,5 +1,6 @@
 {
   "Version": 3,
+  "Name": "Aurelith",
   "FileReferences": {
     "Moc": "Dragon_Balanced.moc3",
     "Textures": [

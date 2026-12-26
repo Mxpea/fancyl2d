@@ -1,0 +1,455 @@
+#include <windows.h>
+
+#include "fl2d.h"
+#include "path_guard.hpp"
+
+#include <glad/glad.h>
+
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <iostream>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace {
+
+HMODULE g_opengl32 = nullptr;
+
+void* test_get_proc_address(const char* name) {
+    void* p = reinterpret_cast<void*>(wglGetProcAddress(name));
+    if (p == nullptr ||
+        p == reinterpret_cast<void*>(0x1) ||
+        p == reinterpret_cast<void*>(0x2) ||
+        p == reinterpret_cast<void*>(0x3) ||
+        p == reinterpret_cast<void*>(-1)) {
+        if (g_opengl32) {
+            p = reinterpret_cast<void*>(GetProcAddress(g_opengl32, name));
+        }
+    }
+    return p;
+}
+
+typedef HGLRC(WINAPI* PFNWGLCREATECONTEXTATTRIBSARBPROC)(HDC hDC, HGLRC hShareContext, const int* attribList);
+
+constexpr int WGL_CONTEXT_MAJOR_VERSION_ARB = 0x2091;
+constexpr int WGL_CONTEXT_MINOR_VERSION_ARB = 0x2092;
+constexpr int WGL_CONTEXT_PROFILE_MASK_ARB = 0x9126;
+constexpr int WGL_CONTEXT_CORE_PROFILE_BIT_ARB = 0x00000001;
+
+struct HiddenGlContext {
+    HWND hwnd = nullptr;
+    HDC hdc = nullptr;
+    HGLRC hglrc = nullptr;
+
+    bool create() {
+        g_opengl32 = LoadLibraryW(L"opengl32.dll");
+        if (!g_opengl32) return false;
+
+        WNDCLASSW wc{};
+        wc.lpfnWndProc = DefWindowProcW;
+        wc.hInstance = GetModuleHandleW(nullptr);
+        wc.lpszClassName = L"FancyL2DSmokeTestGL";
+        RegisterClassW(&wc);
+
+        hwnd = CreateWindowExW(
+            0, wc.lpszClassName, L"FL2D Test", WS_OVERLAPPEDWINDOW,
+            0, 0, 64, 64, nullptr, nullptr, wc.hInstance, nullptr);
+        if (!hwnd) return false;
+
+        hdc = GetDC(hwnd);
+        if (!hdc) return false;
+
+        PIXELFORMATDESCRIPTOR pfd{};
+        pfd.nSize = sizeof(pfd);
+        pfd.nVersion = 1;
+        pfd.dwFlags = PFD_DRAW_TO_WINDOW | PFD_SUPPORT_OPENGL | PFD_DOUBLEBUFFER;
+        pfd.iPixelType = PFD_TYPE_RGBA;
+        pfd.cColorBits = 32;
+        pfd.cDepthBits = 24;
+        pfd.cStencilBits = 8;
+        pfd.iLayerType = PFD_MAIN_PLANE;
+        int pf = ChoosePixelFormat(hdc, &pfd);
+        if (!pf || !SetPixelFormat(hdc, pf, &pfd)) return false;
+
+        HGLRC dummy = wglCreateContext(hdc);
+        if (!dummy || !wglMakeCurrent(hdc, dummy)) return false;
+
+        auto wglCreateContextAttribsARB =
+            reinterpret_cast<PFNWGLCREATECONTEXTATTRIBSARBPROC>(
+                wglGetProcAddress("wglCreateContextAttribsARB"));
+        if (!wglCreateContextAttribsARB) {
+            wglMakeCurrent(nullptr, nullptr);
+            wglDeleteContext(dummy);
+            return false;
+        }
+
+        const int attribs[] = {
+            WGL_CONTEXT_MAJOR_VERSION_ARB, 3,
+            WGL_CONTEXT_MINOR_VERSION_ARB, 3,
+            WGL_CONTEXT_PROFILE_MASK_ARB, WGL_CONTEXT_CORE_PROFILE_BIT_ARB,
+            0
+        };
+        hglrc = wglCreateContextAttribsARB(hdc, nullptr, attribs);
+        wglMakeCurrent(nullptr, nullptr);
+        wglDeleteContext(dummy);
+        if (!hglrc) return false;
+
+        return wglMakeCurrent(hdc, hglrc) == TRUE;
+    }
+
+    ~HiddenGlContext() {
+        if (hglrc) {
+            wglMakeCurrent(nullptr, nullptr);
+            wglDeleteContext(hglrc);
+        }
+        if (hwnd && hdc) ReleaseDC(hwnd, hdc);
+        if (hwnd) DestroyWindow(hwnd);
+        if (g_opengl32) FreeLibrary(g_opengl32);
+    }
+};
+
+struct CapturedGlState {
+    GLint draw_fbo = 0;
+    GLint read_fbo = 0;
+    GLint vao = 0;
+    GLint array_buffer = 0;
+    GLint program = 0;
+    GLint active_tex = 0;
+    GLint tex2d[4]{};
+    GLint sampler[4]{};
+    GLint viewport[4]{};
+    GLboolean scissor_test = 0;
+    GLint scissor_box[4]{};
+    GLboolean blend = 0;
+    GLint blend_src_rgb = 0, blend_dst_rgb = 0, blend_src_a = 0, blend_dst_a = 0;
+    GLint blend_eq_rgb = 0, blend_eq_a = 0;
+    GLboolean depth_test = 0;
+    GLboolean stencil_test = 0;
+    GLboolean cull_face = 0;
+    GLint cull_mode = 0;
+    GLint front_face = 0;
+    GLboolean color_mask[4]{};
+    GLint unpack_align = 0;
+    GLint unpack_row_len = 0;
+    GLint unpack_skip_rows = 0;
+    GLint unpack_skip_pixels = 0;
+
+    static CapturedGlState capture() {
+        CapturedGlState s;
+        glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &s.draw_fbo);
+        glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &s.read_fbo);
+        glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &s.vao);
+        glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &s.array_buffer);
+        glGetIntegerv(GL_CURRENT_PROGRAM, &s.program);
+        glGetIntegerv(GL_ACTIVE_TEXTURE, &s.active_tex);
+        for (int i = 0; i < 4; ++i) {
+            glActiveTexture(static_cast<GLenum>(GL_TEXTURE0 + i));
+            glGetIntegerv(GL_TEXTURE_BINDING_2D, &s.tex2d[i]);
+            glGetIntegerv(GL_SAMPLER_BINDING, &s.sampler[i]);
+        }
+        glActiveTexture(static_cast<GLenum>(s.active_tex));
+        glGetIntegerv(GL_VIEWPORT, s.viewport);
+        s.scissor_test = glIsEnabled(GL_SCISSOR_TEST);
+        glGetIntegerv(GL_SCISSOR_BOX, s.scissor_box);
+        s.blend = glIsEnabled(GL_BLEND);
+        glGetIntegerv(GL_BLEND_SRC_RGB, &s.blend_src_rgb);
+        glGetIntegerv(GL_BLEND_DST_RGB, &s.blend_dst_rgb);
+        glGetIntegerv(GL_BLEND_SRC_ALPHA, &s.blend_src_a);
+        glGetIntegerv(GL_BLEND_DST_ALPHA, &s.blend_dst_a);
+        glGetIntegerv(GL_BLEND_EQUATION_RGB, &s.blend_eq_rgb);
+        glGetIntegerv(GL_BLEND_EQUATION_ALPHA, &s.blend_eq_a);
+        s.depth_test = glIsEnabled(GL_DEPTH_TEST);
+        s.stencil_test = glIsEnabled(GL_STENCIL_TEST);
+        s.cull_face = glIsEnabled(GL_CULL_FACE);
+        glGetIntegerv(GL_CULL_FACE_MODE, &s.cull_mode);
+        glGetIntegerv(GL_FRONT_FACE, &s.front_face);
+        glGetBooleanv(GL_COLOR_WRITEMASK, s.color_mask);
+        glGetIntegerv(GL_UNPACK_ALIGNMENT, &s.unpack_align);
+        glGetIntegerv(GL_UNPACK_ROW_LENGTH, &s.unpack_row_len);
+        glGetIntegerv(GL_UNPACK_SKIP_ROWS, &s.unpack_skip_rows);
+        glGetIntegerv(GL_UNPACK_SKIP_PIXELS, &s.unpack_skip_pixels);
+        return s;
+    }
+
+    bool equals(const CapturedGlState& o, const char* label) const {
+        bool ok = true;
+        auto chk = [&](bool cond, const char* name) {
+            if (!cond) {
+                std::cerr << "[FAIL] " << label << ": GL state mismatch for " << name << "\n";
+                ok = false;
+            }
+        };
+        chk(draw_fbo == o.draw_fbo, "draw_fbo");
+        chk(read_fbo == o.read_fbo, "read_fbo");
+        chk(vao == o.vao, "vao");
+        chk(array_buffer == o.array_buffer, "array_buffer");
+        chk(program == o.program, "program");
+        chk(active_tex == o.active_tex, "active_tex");
+        for (int i = 0; i < 4; ++i) {
+            chk(tex2d[i] == o.tex2d[i], "tex2d");
+            chk(sampler[i] == o.sampler[i], "sampler");
+        }
+        for (int i = 0; i < 4; ++i) {
+            chk(viewport[i] == o.viewport[i], "viewport");
+            chk(scissor_box[i] == o.scissor_box[i], "scissor_box");
+            chk(color_mask[i] == o.color_mask[i], "color_mask");
+        }
+        chk(scissor_test == o.scissor_test, "scissor_test");
+        chk(blend == o.blend, "blend");
+        chk(blend_src_rgb == o.blend_src_rgb, "blend_src_rgb");
+        chk(blend_dst_rgb == o.blend_dst_rgb, "blend_dst_rgb");
+        chk(blend_src_a == o.blend_src_a, "blend_src_a");
+        chk(blend_dst_a == o.blend_dst_a, "blend_dst_a");
+        chk(blend_eq_rgb == o.blend_eq_rgb, "blend_eq_rgb");
+        chk(blend_eq_a == o.blend_eq_a, "blend_eq_a");
+        chk(depth_test == o.depth_test, "depth_test");
+        chk(stencil_test == o.stencil_test, "stencil_test");
+        chk(cull_face == o.cull_face, "cull_face");
+        chk(cull_mode == o.cull_mode, "cull_mode");
+        chk(front_face == o.front_face, "front_face");
+        chk(unpack_align == o.unpack_align, "unpack_align");
+        chk(unpack_row_len == o.unpack_row_len, "unpack_row_len");
+        chk(unpack_skip_rows == o.unpack_skip_rows, "unpack_skip_rows");
+        chk(unpack_skip_pixels == o.unpack_skip_pixels, "unpack_skip_pixels");
+        return ok;
+    }
+};
+
+#define CHECK(cond, msg) do { if (!(cond)) { std::cerr << "[FAIL] " << msg << "\n"; return 1; } } while (0)
+
+int run_path_guard_tests(const std::filesystem::path& model_dir, const std::string& model_json) {
+    const auto root = std::filesystem::canonical(model_dir);
+    std::filesystem::path out;
+    std::string err;
+
+    CHECK(fl2d::resolve_contained_file(root, model_json, {".model3.json"}, out, err),
+          "path_guard should accept valid model3.json: " + err);
+    CHECK(!fl2d::resolve_contained_file(root, "../outside.model3.json", {".model3.json"}, out, err),
+          "path_guard must reject ../ traversal");
+    CHECK(!fl2d::resolve_contained_file(root, "C:foo.model3.json", {".model3.json"}, out, err),
+          "path_guard must reject ':'");
+    CHECK(!fl2d::resolve_contained_file(root, "a\\b.model3.json", {".model3.json"}, out, err),
+          "path_guard must reject '\\'");
+    CHECK(!fl2d::resolve_contained_file(root, "/abs/path.model3.json", {".model3.json"}, out, err),
+          "path_guard must reject absolute path");
+    CHECK(!fl2d::resolve_contained_file(root, "Dragon_Balanced.moc3", {".model3.json"}, out, err),
+          "path_guard must reject disallowed extension");
+
+    std::cout << "[PASS] path_guard tests\n";
+    return 0;
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
+    if (argc < 4) {
+        std::cerr << "Usage: fl2d_smoke_test <core_dll_path> <model_dir> <model_json_name>\n";
+        return 2;
+    }
+    const char* core_path = argv[1];
+    const char* model_dir = argv[2];
+    const char* model_json = argv[3];
+
+    if (run_path_guard_tests(fl2d::path_from_utf8(model_dir), model_json) != 0) {
+        return 1;
+    }
+
+    HiddenGlContext ctx;
+    CHECK(ctx.create(), "Failed to create hidden WGL OpenGL 3.3 Core context");
+    CHECK(gladLoadGLLoader(test_get_proc_address) != 0, "Failed to load GLAD in smoke test");
+    std::cout << "[INFO] OpenGL " << GLVersion.major << "." << GLVersion.minor
+              << " (" << reinterpret_cast<const char*>(glGetString(GL_VERSION)) << ")\n";
+
+    // Test 3: fl2d_init
+    const int32_t init_rc = fl2d_init(reinterpret_cast<void*>(test_get_proc_address), core_path);
+    CHECK(init_rc == 0, std::string("fl2d_init failed: ") + fl2d_last_error());
+    std::cout << "[PASS] fl2d_init\n";
+
+    // Test 4: fl2d_create_model on a background thread (ZERO GL calls!)
+    void* handle = nullptr;
+    std::string bg_err;
+    std::thread loader([&]() {
+        handle = fl2d_create_model(model_dir, model_json);
+        if (!handle) {
+            bg_err = fl2d_last_error();
+        }
+    });
+    loader.join();
+    CHECK(handle != nullptr, "fl2d_create_model on background thread failed: " + bg_err);
+    std::cout << "[PASS] fl2d_create_model (background thread, zero GL calls)\n";
+
+    // Test 5: Set deliberate non-default OpenGL state.
+    GLuint dummy_fbo = 0, dummy_fbo_tex = 0, dummy_vao = 0, dummy_vbo = 0, dummy_tex[4]{};
+    GLuint dummy_samplers[4]{};
+    glGenTextures(4, dummy_tex);
+    glGenTextures(1, &dummy_fbo_tex);
+    glBindTexture(GL_TEXTURE_2D, dummy_fbo_tex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 32, 32, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    glGenFramebuffers(1, &dummy_fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, dummy_fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, dummy_fbo_tex, 0);
+
+    glGenVertexArrays(1, &dummy_vao);
+    glBindVertexArray(dummy_vao);
+    glGenBuffers(1, &dummy_vbo);
+    glBindBuffer(GL_ARRAY_BUFFER, dummy_vbo);
+
+    // Dummy minimal program.
+    const char* vs_src = "#version 330 core\nvoid main(){gl_Position=vec4(0.0);}\n";
+    const char* fs_src = "#version 330 core\nout vec4 c;void main(){c=vec4(1.0);}\n";
+    GLuint vs = glCreateShader(GL_VERTEX_SHADER);
+    glShaderSource(vs, 1, &vs_src, nullptr);
+    glCompileShader(vs);
+    GLuint fs = glCreateShader(GL_FRAGMENT_SHADER);
+    glShaderSource(fs, 1, &fs_src, nullptr);
+    glCompileShader(fs);
+    GLuint dummy_prog = glCreateProgram();
+    glAttachShader(dummy_prog, vs);
+    glAttachShader(dummy_prog, fs);
+    glLinkProgram(dummy_prog);
+    glDeleteShader(vs);
+    glDeleteShader(fs);
+    glUseProgram(dummy_prog);
+
+    typedef void (APIENTRYP PFNGLGENSAMPLERSPROC)(GLsizei, GLuint*);
+    typedef void (APIENTRYP PFNGLDELETESAMPLERSPROC)(GLsizei, const GLuint*);
+    auto glGenSamplersFn = reinterpret_cast<PFNGLGENSAMPLERSPROC>(test_get_proc_address("glGenSamplers"));
+    auto glDeleteSamplersFn = reinterpret_cast<PFNGLDELETESAMPLERSPROC>(test_get_proc_address("glDeleteSamplers"));
+    CHECK(glGenSamplersFn && glDeleteSamplersFn, "glGenSamplers/glDeleteSamplers missing");
+    glGenSamplersFn(4, dummy_samplers);
+    for (int i = 0; i < 4; ++i) {
+        glActiveTexture(static_cast<GLenum>(GL_TEXTURE0 + i));
+        glBindTexture(GL_TEXTURE_2D, dummy_tex[i]);
+        glBindSampler(static_cast<GLuint>(i), dummy_samplers[i]);
+    }
+    glActiveTexture(GL_TEXTURE2);
+
+    glViewport(7, 9, 123, 77);
+    glEnable(GL_SCISSOR_TEST);
+    glScissor(3, 5, 41, 29);
+    glEnable(GL_DEPTH_TEST);
+    glEnable(GL_STENCIL_TEST);
+    glEnable(GL_CULL_FACE);
+    glCullFace(GL_FRONT);
+    glFrontFace(GL_CW);
+    glEnable(GL_BLEND);
+    glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    glColorMask(GL_TRUE, GL_FALSE, GL_TRUE, GL_FALSE);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 2);
+    glPixelStorei(GL_UNPACK_ROW_LENGTH, 13);
+    glPixelStorei(GL_UNPACK_SKIP_ROWS, 2);
+    glPixelStorei(GL_UNPACK_SKIP_PIXELS, 3);
+
+    // Clear any leftover errors before testing.
+    while (glGetError() != GL_NO_ERROR) {}
+    const CapturedGlState before = CapturedGlState::capture();
+
+    // Test 6: Configure, resize, animate, tap, render, verify pixels & GL state.
+    Fl2dConfig cfg{1.0f, 0.65f, 0.5f, 15.0f, 1, 1};
+    fl2d_set_config(handle, &cfg);
+
+    const uint32_t tex1 = fl2d_resize_fbo(handle, 512, 512);
+    CHECK(tex1 != 0, std::string("fl2d_resize_fbo(512,512) failed: ") + fl2d_last_error());
+    CHECK(glGetError() == GL_NO_ERROR, "GL error after resize(512,512)");
+    CHECK(before.equals(CapturedGlState::capture(), "after resize(512,512)"), "GL state corrupted by resize");
+
+    const uint32_t tex1_repeat = fl2d_resize_fbo(handle, 512, 512);
+    CHECK(tex1_repeat == tex1, "Repeat fl2d_resize_fbo(512,512) should return same texture ID");
+
+    fl2d_start_entrance(handle, -1, 0, 500);
+    fl2d_set_dragging(handle, 0.5f, -0.3f);
+    CHECK(fl2d_on_tap(handle, 0.0f, 0.0f) == 1, "fl2d_on_tap with interactive=1 should return 1");
+
+    for (int f = 0; f < 5; ++f) {
+        fl2d_update(handle, 0.016f);
+        fl2d_render(handle);
+        CHECK(glGetError() == GL_NO_ERROR, "GL error during fl2d_render");
+        CHECK(before.equals(CapturedGlState::capture(), "after fl2d_render"), "GL state corrupted by render");
+    }
+
+    // Read back pixels from tex1 via a temporary FBO.
+    GLuint read_fbo = 0;
+    glGenFramebuffers(1, &read_fbo);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, read_fbo);
+    glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex1, 0);
+    std::vector<uint8_t> pixels(512 * 512 * 4);
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    glReadPixels(0, 0, 512, 512, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<GLuint>(before.read_fbo));
+    glDeleteFramebuffers(1, &read_fbo);
+
+    size_t non_transparent = 0;
+    size_t transparent = 0;
+    size_t pma_violations = 0;
+    for (size_t i = 0; i < pixels.size(); i += 4) {
+        const uint8_t r = pixels[i + 0];
+        const uint8_t g = pixels[i + 1];
+        const uint8_t b = pixels[i + 2];
+        const uint8_t a = pixels[i + 3];
+        if (a > 0) ++non_transparent;
+        else ++transparent;
+        if (r > a + 1 || g > a + 1 || b > a + 1) {
+            ++pma_violations;
+        }
+    }
+    std::cout << "[INFO] 512x512 render pixels: opaque/visible=" << non_transparent
+              << " transparent=" << transparent << " pma_violations=" << pma_violations << "\n";
+    CHECK(non_transparent > 1000, "Expected >1000 non-transparent model pixels");
+    CHECK(transparent > 1000, "Expected >1000 transparent background pixels");
+    CHECK(pma_violations == 0, "Expected premultiplied alpha invariant (RGB <= A + 1)");
+
+    // Resize to rectangular dimensions and render again.
+    // Note: OpenGL drivers are allowed to reuse the texture ID after deleting the old texture.
+    const uint32_t tex2 = fl2d_resize_fbo(handle, 320, 400);
+    CHECK(tex2 != 0, "Expected non-zero texture ID after resize(320,400)");
+    fl2d_update(handle, 0.016f);
+    fl2d_render(handle);
+    CHECK(glGetError() == GL_NO_ERROR, "GL error after resize+render(320,400)");
+    CHECK(before.equals(CapturedGlState::capture(), "after resize+render(320,400)"), "GL state corrupted");
+
+    GLuint read_fbo2 = 0;
+    glGenFramebuffers(1, &read_fbo2);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, read_fbo2);
+    glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex2, 0);
+    std::vector<uint8_t> pixels2(320 * 400 * 4);
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    glReadPixels(0, 0, 320, 400, GL_RGBA, GL_UNSIGNED_BYTE, pixels2.data());
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<GLuint>(before.read_fbo));
+    glDeleteFramebuffers(1, &read_fbo2);
+    size_t non_transparent2 = 0, pma_violations2 = 0;
+    for (size_t i = 0; i < pixels2.size(); i += 4) {
+        if (pixels2[i + 3] > 0) ++non_transparent2;
+        if (pixels2[i + 0] > pixels2[i + 3] + 1 ||
+            pixels2[i + 1] > pixels2[i + 3] + 1 ||
+            pixels2[i + 2] > pixels2[i + 3] + 1) {
+            ++pma_violations2;
+        }
+    }
+    std::cout << "[INFO] 320x400 render pixels: opaque/visible=" << non_transparent2
+              << " pma_violations=" << pma_violations2 << " (texId=" << tex2 << ")\n";
+    CHECK(non_transparent2 > 1000, "Expected >1000 non-transparent model pixels at 320x400");
+    CHECK(pma_violations2 == 0, "Expected premultiplied alpha invariant at 320x400");
+
+    // Test 7: destroy & shutdown
+    fl2d_destroy_model(handle);
+    CHECK(before.equals(CapturedGlState::capture(), "after fl2d_destroy_model"), "GL state corrupted by destroy");
+    fl2d_shutdown();
+    CHECK(before.equals(CapturedGlState::capture(), "after fl2d_shutdown"), "GL state corrupted by shutdown");
+    CHECK(glGetError() == GL_NO_ERROR, "GL error after shutdown");
+
+    // Clean up test objects.
+    glDeleteSamplersFn(4, dummy_samplers);
+    glDeleteProgram(dummy_prog);
+    glDeleteBuffers(1, &dummy_vbo);
+    glDeleteVertexArrays(1, &dummy_vao);
+    glDeleteFramebuffers(1, &dummy_fbo);
+    glDeleteTextures(1, &dummy_fbo_tex);
+    glDeleteTextures(4, dummy_tex);
+
+    std::cout << "[PASS] ALL SMOKE TESTS PASSED\n";
+    return 0;
+}
