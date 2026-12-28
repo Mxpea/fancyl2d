@@ -25,7 +25,7 @@ jobs:
             os: ubuntu-22.04
             artifact_file: libfancyl2d_native.so
           - platform: macos-universal
-            os: macos-14
+            os: macos-15
             artifact_file: libfancyl2d_native.dylib
 
     steps:
