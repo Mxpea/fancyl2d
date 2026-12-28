@@ -1,5 +1,7 @@
 # FancyL2D
 
+![banner](./web/FancyL2D_banner.png)
+
 为 FancyMenu 添加一个客户端 **Live2D 模型**元素。目标：Minecraft 26.1.2 / NeoForge 26.1.2.130 / Java 25。
 
 本模组采用**零浏览器依赖**的原生架构：**OpenGL 3.3 Core Profile 离屏 FBO + Native C++ 封装库（Cubism Framework `5-r.6`）+ Java 25 FFM (`java.lang.foreign`)**，支持 Windows x64、Linux x86_64 与 macOS Universal（x86_64 + arm64）。编辑器默认显示静态占位，可按元素开启实时预览。
@@ -51,3 +53,8 @@ Copy-Item native/build/Release/fancyl2d_native.dll native/dist/windows-x64/fancy
 构建产物：`build/libs/fancyl2d-2.0.0.jar`。Gradle 会把 `native/dist/` 打包进 `META-INF/natives/`；仓库与产物中均不包含闭源的 `Live2DCubismCore` 二进制文件。开发客户端的游戏目录是 `run/`。
 
 逐项操作、预期结果和故障排查见 [手动验收说明](TESTING.md)。
+
+## 鸣谢与协议 / Credits & License
+
+- 本项目代码采用 [MIT License](./LICENSE) 开源。
+- 项目横幅（Banner）的 Logo 风格参考自 [Aikoyori/ProgrammingVTuberLogos](https://github.com/Aikoyori/ProgrammingVTuberLogos)（by [Aikoyori](https://github.com/Aikoyori)），该横幅图片遵循 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) 协议（署名-非商业性使用-相同方式共享），**不适用**于代码部分的 MIT 协议。
