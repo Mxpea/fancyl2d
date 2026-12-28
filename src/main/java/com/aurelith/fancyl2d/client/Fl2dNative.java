@@ -21,7 +21,8 @@ final class Fl2dNative implements AutoCloseable {
         ValueLayout.JAVA_FLOAT.withName("sway"),
         ValueLayout.JAVA_FLOAT.withName("blinks_per_minute"),
         ValueLayout.JAVA_INT.withName("idle"),
-        ValueLayout.JAVA_INT.withName("interactive")
+        ValueLayout.JAVA_INT.withName("interactive"),
+        ValueLayout.JAVA_INT.withName("auto_crop")
     );
 
     private static final VarHandle VH_SCALE = CONFIG_LAYOUT.varHandle(MemoryLayout.PathElement.groupElement("scale"));
@@ -32,6 +33,8 @@ final class Fl2dNative implements AutoCloseable {
     private static final VarHandle VH_IDLE = CONFIG_LAYOUT.varHandle(MemoryLayout.PathElement.groupElement("idle"));
     private static final VarHandle VH_INTERACTIVE =
         CONFIG_LAYOUT.varHandle(MemoryLayout.PathElement.groupElement("interactive"));
+    private static final VarHandle VH_AUTO_CROP =
+        CONFIG_LAYOUT.varHandle(MemoryLayout.PathElement.groupElement("auto_crop"));
 
     private static final long MAX_ERROR_BYTES = 4096;
 
@@ -92,13 +95,14 @@ final class Fl2dNative implements AutoCloseable {
     }
 
     static void writeConfig(MemorySegment segment, float scale, float follow, float sway,
-                            float blinksPerMinute, boolean idle, boolean interactive) {
+                            float blinksPerMinute, boolean idle, boolean interactive, boolean autoCrop) {
         VH_SCALE.set(segment, 0L, scale);
         VH_FOLLOW.set(segment, 0L, follow);
         VH_SWAY.set(segment, 0L, sway);
         VH_BLINKS_PER_MINUTE.set(segment, 0L, blinksPerMinute);
         VH_IDLE.set(segment, 0L, idle ? 1 : 0);
         VH_INTERACTIVE.set(segment, 0L, interactive ? 1 : 0);
+        VH_AUTO_CROP.set(segment, 0L, autoCrop ? 1 : 0);
     }
 
     int init(long glGetProcAddress, Path coreLibPath) {

@@ -45,15 +45,17 @@ class NativeLayerTest {
     }
 
     @Test void configLayoutMatchesNativeStruct() {
-        assertEquals(24L, Fl2dNative.CONFIG_LAYOUT.byteSize());
+        assertEquals(28L, Fl2dNative.CONFIG_LAYOUT.byteSize());
         assertEquals(0L, Fl2dNative.CONFIG_LAYOUT.byteOffset(MemoryLayout.PathElement.groupElement("scale")));
         assertEquals(4L, Fl2dNative.CONFIG_LAYOUT.byteOffset(MemoryLayout.PathElement.groupElement("follow")));
         assertEquals(8L, Fl2dNative.CONFIG_LAYOUT.byteOffset(MemoryLayout.PathElement.groupElement("sway")));
         assertEquals(12L, Fl2dNative.CONFIG_LAYOUT.byteOffset(MemoryLayout.PathElement.groupElement("blinks_per_minute")));
         assertEquals(16L, Fl2dNative.CONFIG_LAYOUT.byteOffset(MemoryLayout.PathElement.groupElement("idle")));
         assertEquals(20L, Fl2dNative.CONFIG_LAYOUT.byteOffset(MemoryLayout.PathElement.groupElement("interactive")));
+        assertEquals(24L, Fl2dNative.CONFIG_LAYOUT.byteOffset(MemoryLayout.PathElement.groupElement("auto_crop")));
 
-        var settings = new Live2DSettings("builtin:aurelith", 1.25, 0.5, false, 0.4, 90, 22.5, true);
+        var settings = new Live2DSettings("builtin:aurelith", 1.25, 0.5, false, 0.4, 90, 22.5, true, true);
+        var noCrop = new Live2DSettings("builtin:aurelith", 1.0, 0.65, true, 0.0, 60, 15.0, false, false);
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment seg = arena.allocate(Fl2dNative.CONFIG_LAYOUT);
             settings.writeToNativeConfig(seg);
@@ -63,6 +65,10 @@ class NativeLayerTest {
             assertEquals(22.5f, seg.get(ValueLayout.JAVA_FLOAT, 12L));
             assertEquals(0, seg.get(ValueLayout.JAVA_INT, 16L));
             assertEquals(1, seg.get(ValueLayout.JAVA_INT, 20L));
+            assertEquals(1, seg.get(ValueLayout.JAVA_INT, 24L));
+
+            noCrop.writeToNativeConfig(seg);
+            assertEquals(0, seg.get(ValueLayout.JAVA_INT, 24L));
         }
     }
 
@@ -167,13 +173,18 @@ class NativeLayerTest {
                 MemorySegment model = modelRef.get();
                 assertFalse(model.equals(MemorySegment.NULL), () -> "createModel failed: " + loadErr.get());
 
-                api.setConfig(model, new Live2DSettings("builtin:aurelith", 1.0, 0.65, true, 0.4, 60, 15.0, true));
+                api.setConfig(model, new Live2DSettings("builtin:aurelith", 1.0, 0.65, true, 0.4, 60, 15.0, true, false));
                 int texId = api.resizeFbo(model, 256, 256);
                 assertTrue(texId != 0, () -> "resizeFbo failed: " + api.lastError());
 
                 api.startEntrance(model, -1, 0, 500);
                 api.setDragging(model, 0.4f, -0.2f);
                 assertTrue(api.onTap(model, 0.0f, 0.0f));
+                api.update(model, 0.016f);
+                api.render(model);
+                assertEquals("", api.lastError());
+
+                api.setConfig(model, new Live2DSettings("builtin:aurelith", 1.0, 0.65, true, 0.0, 60, 15.0, true, true));
                 api.update(model, 0.016f);
                 api.render(model);
                 assertEquals("", api.lastError());

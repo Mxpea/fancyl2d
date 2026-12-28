@@ -34,11 +34,16 @@ public final class ClientIntegration {
     }
 
     private static void onMousePressed(ScreenEvent.MouseButtonPressed.Pre event) {
-        if (event.getButton() != GLFW.GLFW_MOUSE_BUTTON_LEFT) return;
-        if (event.getScreen() instanceof LayoutEditorScreen editor) {
-            Live2DEditorPreview.reactToClick(editor, event.getMouseX(), event.getMouseY());
-        } else {
-            Live2DSessions.reactToClick(event.getScreen(), event.getMouseX(), event.getMouseY());
+        if (event.getButton() == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
+            if (event.getScreen() instanceof LayoutEditorScreen editor) {
+                Live2DEditorPreview.reactToClick(editor, event.getMouseX(), event.getMouseY());
+            } else {
+                Live2DSessions.reactToClick(event.getScreen(), event.getMouseX(), event.getMouseY());
+            }
+        } else if (event.getButton() == GLFW.GLFW_MOUSE_BUTTON_RIGHT) {
+            if (!(event.getScreen() instanceof LayoutEditorScreen)) {
+                Live2DSessions.reactToRightClick(event.getScreen(), event.getMouseX(), event.getMouseY());
+            }
         }
     }
 

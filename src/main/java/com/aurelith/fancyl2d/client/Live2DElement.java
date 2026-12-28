@@ -3,6 +3,7 @@ package com.aurelith.fancyl2d.client;
 import com.aurelith.fancyl2d.FancyL2D;
 import de.keksuccino.fancymenu.customization.element.AbstractElement;
 import java.io.IOException;
+import java.util.List;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.screens.Screen;
@@ -19,8 +20,12 @@ final class Live2DElement extends AbstractElement {
     int fps = Live2DSettings.DEFAULT.fps();
     double blinksPerMinute = Live2DSettings.DEFAULT.blinksPerMinute();
     boolean interactive = Live2DSettings.DEFAULT.interactive();
+    boolean autoCrop = Live2DSettings.DEFAULT.autoCrop();
     Live2DEntrance entrance = Live2DEntrance.DEFAULT;
     int slideDurationMs = Live2DEntrance.DEFAULT_SLIDE_MS;
+    List<String> dialogues = List.of();
+    DialoguePlaybackMode dialogueMode = DialoguePlaybackMode.DEFAULT;
+    double dialogueDurationSec = Live2DDialogue.DEFAULT_DURATION_SEC;
     private Live2DSessions.Key attachedKey;
     private Live2DSession attached;
     private Live2DSettings failedSettings;
@@ -33,7 +38,11 @@ final class Live2DElement extends AbstractElement {
     }
 
     Live2DSettings settings() {
-        return new Live2DSettings(model, scale, follow, idle, sway, fps, blinksPerMinute, interactive);
+        return new Live2DSettings(model, scale, follow, idle, sway, fps, blinksPerMinute, interactive, autoCrop);
+    }
+
+    boolean inEditor() {
+        return isEditor();
     }
 
     private Live2DSessions.Key sessionKey() {

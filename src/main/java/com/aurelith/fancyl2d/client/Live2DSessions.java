@@ -49,6 +49,10 @@ final class Live2DSessions {
         for (var session : SESSIONS.values()) session.reactToClick(screen, mouseX, mouseY);
     }
 
+    static void reactToRightClick(Screen screen, double mouseX, double mouseY) {
+        for (var session : SESSIONS.values()) session.reactToRightClick(screen, mouseX, mouseY);
+    }
+
     static void tick() {
         syncWorld();
         boolean editorOpen = LayoutEditorScreen.getCurrentInstance() != null;

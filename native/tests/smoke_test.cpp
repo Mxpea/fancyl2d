@@ -349,7 +349,7 @@ int main(int argc, char** argv) {
     const CapturedGlState before = CapturedGlState::capture();
 
     // Test 6: Configure, resize, animate, tap, render, verify pixels & GL state.
-    Fl2dConfig cfg{1.0f, 0.65f, 0.5f, 15.0f, 1, 1};
+    Fl2dConfig cfg{1.0f, 0.65f, 0.5f, 15.0f, 1, 1, 0};
     fl2d_set_config(handle, &cfg);
 
     const uint32_t tex1 = fl2d_resize_fbo(handle, 512, 512);
@@ -396,11 +396,79 @@ int main(int argc, char** argv) {
             ++pma_violations;
         }
     }
-    std::cout << "[INFO] 512x512 render pixels: opaque/visible=" << non_transparent
+    std::cout << "[INFO] 512x512 render (auto_crop=0) pixels: opaque/visible=" << non_transparent
               << " transparent=" << transparent << " pma_violations=" << pma_violations << "\n";
     CHECK(non_transparent > 1000, "Expected >1000 non-transparent model pixels");
     CHECK(transparent > 1000, "Expected >1000 transparent background pixels");
     CHECK(pma_violations == 0, "Expected premultiplied alpha invariant (RGB <= A + 1)");
+
+    // Test 6b: Auto-crop enabled on same model pose (sway=0 so padding check is exact).
+    cfg.sway = 0.0f;
+    cfg.auto_crop = 0;
+    fl2d_set_config(handle, &cfg);
+    fl2d_render(handle);
+    CHECK(glGetError() == GL_NO_ERROR, "GL error during auto_crop=0 neutral render");
+    CHECK(before.equals(CapturedGlState::capture(), "after auto_crop=0 neutral render"), "GL state corrupted");
+
+    GLuint read_fbo_crop = 0;
+    glGenFramebuffers(1, &read_fbo_crop);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, read_fbo_crop);
+    glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex1, 0);
+    std::vector<uint8_t> pixels_no_crop(512 * 512 * 4);
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    glReadPixels(0, 0, 512, 512, GL_RGBA, GL_UNSIGNED_BYTE, pixels_no_crop.data());
+
+    size_t neutral_no_crop_visible = 0;
+    for (size_t i = 0; i < pixels_no_crop.size(); i += 4) {
+        if (pixels_no_crop[i + 3] > 0) ++neutral_no_crop_visible;
+    }
+
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<GLuint>(before.read_fbo));
+
+    cfg.auto_crop = 1;
+    fl2d_set_config(handle, &cfg);
+    fl2d_render(handle);
+    CHECK(glGetError() == GL_NO_ERROR, "GL error during auto_crop=1 render");
+    CHECK(before.equals(CapturedGlState::capture(), "after auto_crop=1 render"), "GL state corrupted");
+
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, read_fbo_crop);
+    glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex1, 0);
+    std::vector<uint8_t> pixels_crop(512 * 512 * 4);
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    glReadPixels(0, 0, 512, 512, GL_RGBA, GL_UNSIGNED_BYTE, pixels_crop.data());
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<GLuint>(before.read_fbo));
+    glDeleteFramebuffers(1, &read_fbo_crop);
+
+    size_t crop_visible = 0;
+    size_t crop_pma_violations = 0;
+    int crop_min_x = 512, crop_max_x = -1, crop_min_y = 512, crop_max_y = -1;
+    for (int py = 0; py < 512; ++py) {
+        for (int px = 0; px < 512; ++px) {
+            const size_t i = (static_cast<size_t>(py) * 512u + static_cast<size_t>(px)) * 4u;
+            const uint8_t r = pixels_crop[i + 0];
+            const uint8_t g = pixels_crop[i + 1];
+            const uint8_t b = pixels_crop[i + 2];
+            const uint8_t a = pixels_crop[i + 3];
+            if (a > 0) {
+                ++crop_visible;
+                crop_min_x = std::min(crop_min_x, px);
+                crop_max_x = std::max(crop_max_x, px);
+                crop_min_y = std::min(crop_min_y, py);
+                crop_max_y = std::max(crop_max_y, py);
+            }
+            if (r > a + 1 || g > a + 1 || b > a + 1) {
+                ++crop_pma_violations;
+            }
+        }
+    }
+    std::cout << "[INFO] 512x512 neutral compare: auto_crop=0 visible=" << neutral_no_crop_visible
+              << ", auto_crop=1 visible=" << crop_visible
+              << " bbox=[" << crop_min_x << "," << crop_max_x << "," << crop_min_y << "," << crop_max_y << "]"
+              << " pma_violations=" << crop_pma_violations << "\n";
+    CHECK(crop_pma_violations == 0, "Expected premultiplied alpha invariant with auto_crop=1");
+    CHECK(crop_visible >= neutral_no_crop_visible, "Expected auto_crop=1 to fill >= visible pixels than auto_crop=0");
+    CHECK(crop_min_x > 0 && crop_max_x < 511 && crop_min_y > 0 && crop_max_y < 511,
+          "Expected auto_crop=1 safety padding to avoid FBO edge clipping");
 
     // Resize to rectangular dimensions and render again.
     // Note: OpenGL drivers are allowed to reuse the texture ID after deleting the old texture.

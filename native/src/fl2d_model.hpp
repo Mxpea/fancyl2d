@@ -71,9 +71,10 @@ private:
     float NextBlinkInterval();
     void ApplyInertiaChannel(const InertiaChannel& ch, float value);
     void UpdateEntranceState();
+    void ComputeStaticCropBounds();
     static const float* LegwearVertexHook(void* user_data, int32_t drawable_index, const float* original, int32_t vertex_count);
 
-    Fl2dConfig config_{1.0f, 0.65f, 0.0f, 15.0f, 1, 0};
+    Fl2dConfig config_{1.0f, 0.65f, 0.0f, 15.0f, 1, 0, 0};
 
     // CPU assets pending upload on the render thread.
     std::vector<PendingTexture> pending_textures_;
@@ -97,6 +98,13 @@ private:
     float origin_x_px_ = 0.5f;
     float origin_y_px_ = 0.5f;
     float pixels_per_unit_ = 1.0f;
+
+    // Cached static auto-crop bounding box (model units, with safety padding).
+    bool has_crop_bounds_ = false;
+    float crop_center_x_ = 0.0f;
+    float crop_center_y_ = 0.0f;
+    float crop_width_u_ = 1.0f;
+    float crop_height_u_ = 1.0f;
 
     // Animation state matching web/main.js and web/entrance-inertia.js.
     double elapsed_time_ = 0.0;

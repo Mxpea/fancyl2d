@@ -20,6 +20,7 @@
 #include <cstddef>
 #include <cstring>
 #include <iterator>
+#include <limits>
 
 namespace fl2d {
 
@@ -28,6 +29,7 @@ namespace {
 constexpr double kPi = 3.14159265358979323846;
 constexpr double kBlinkDurationSec = 0.240;
 constexpr double kReactionDurationSec = 0.350;
+constexpr float kAutoCropPadding = 0.06f;
 
 constexpr size_t kMaxJsonBytes = 32u * 1024u * 1024u;
 constexpr size_t kMaxMocBytes = 128u * 1024u * 1024u;
@@ -408,9 +410,15 @@ bool FancyL2DModel::LoadFromDisk(
             }
         }
 
+        // Apply initial pose defaults before saving baseline parameters so inactive
+        // pose-group alternate parts have opacity 0 for static auto-crop bounds.
+        if (_pose) {
+            _pose->UpdateParameters(_model, 0.0f);
+        }
         // Apply layout defaults (initial update so vertices exist even before first fl2d_update).
         _model->SaveParameters();
         _model->Update();
+        ComputeStaticCropBounds();
     }
 
     // Decode and premultiply textures OUTSIDE framework_mutex.
@@ -462,6 +470,7 @@ void FancyL2DModel::SetConfig(const Fl2dConfig& config) {
     config_.blinks_per_minute = std::clamp(config.blinks_per_minute, 0.0f, 60.0f);
     config_.idle = config.idle ? 1 : 0;
     config_.interactive = config.interactive ? 1 : 0;
+    config_.auto_crop = config.auto_crop ? 1 : 0;
 
     if (config_.blinks_per_minute <= 0.0f) {
         next_blink_ = 1e9;
@@ -606,13 +615,89 @@ void FancyL2DModel::Update(float delta_seconds) {
     _model->Update();
 }
 
+void FancyL2DModel::ComputeStaticCropBounds() {
+    has_crop_bounds_ = false;
+    if (!_model) {
+        return;
+    }
+
+    float min_x = std::numeric_limits<float>::infinity();
+    float max_x = -std::numeric_limits<float>::infinity();
+    float min_y = std::numeric_limits<float>::infinity();
+    float max_y = -std::numeric_limits<float>::infinity();
+    bool found_any = false;
+
+    const Csm::csmInt32 drawable_count = _model->GetDrawableCount();
+    for (Csm::csmInt32 i = 0; i < drawable_count; ++i) {
+        if (_model->GetDrawableOpacity(i) <= 0.0f) {
+            continue;
+        }
+        if (!_model->GetDrawableDynamicFlagIsVisible(i)) {
+            continue;
+        }
+        const Csm::csmInt32 vcount = _model->GetDrawableVertexCount(i);
+        const Csm::csmInt32 icount = _model->GetDrawableVertexIndexCount(i);
+        const Csm::csmFloat32* verts = _model->GetDrawableVertices(i);
+        const Csm::csmUint16* indices = _model->GetDrawableVertexIndices(i);
+        if (vcount <= 0 || icount <= 0 || !verts) {
+            continue;
+        }
+
+        if (indices != nullptr) {
+            for (Csm::csmInt32 k = 0; k < icount; ++k) {
+                const Csm::csmUint16 idx = indices[k];
+                if (idx >= static_cast<Csm::csmUint16>(vcount)) {
+                    continue;
+                }
+                const float x = verts[idx * 2 + 0];
+                const float y = verts[idx * 2 + 1];
+                if (std::isfinite(x) && std::isfinite(y)) {
+                    min_x = std::min(min_x, x);
+                    max_x = std::max(max_x, x);
+                    min_y = std::min(min_y, y);
+                    max_y = std::max(max_y, y);
+                    found_any = true;
+                }
+            }
+        } else {
+            for (Csm::csmInt32 v = 0; v < vcount; ++v) {
+                const float x = verts[v * 2 + 0];
+                const float y = verts[v * 2 + 1];
+                if (std::isfinite(x) && std::isfinite(y)) {
+                    min_x = std::min(min_x, x);
+                    max_x = std::max(max_x, x);
+                    min_y = std::min(min_y, y);
+                    max_y = std::max(max_y, y);
+                    found_any = true;
+                }
+            }
+        }
+    }
+
+    if (found_any && std::isfinite(min_x) && std::isfinite(max_x) &&
+        std::isfinite(min_y) && std::isfinite(max_y)) {
+        const float box_w = max_x - min_x;
+        const float box_h = max_y - min_y;
+        if (box_w > 1e-4f && box_h > 1e-4f) {
+            crop_center_x_ = (min_x + max_x) * 0.5f;
+            crop_center_y_ = (min_y + max_y) * 0.5f;
+            crop_width_u_ = box_w * (1.0f + 2.0f * kAutoCropPadding);
+            crop_height_u_ = box_h * (1.0f + 2.0f * kAutoCropPadding);
+            has_crop_bounds_ = true;
+        }
+    }
+}
+
 Csm::CubismMatrix44 FancyL2DModel::ComputeMvp(float* out_bottom_offset_px) const {
     const float fw = static_cast<float>(std::max(1, fbo_width_));
     const float fh = static_cast<float>(std::max(1, fbo_height_));
-    const float canvas_w_u = canvas_width_px_ / pixels_per_unit_;
-    const float canvas_h_u = canvas_height_px_ / pixels_per_unit_;
+    const bool use_crop = (config_.auto_crop != 0) && has_crop_bounds_;
+    const float active_w_u = use_crop ? crop_width_u_ : (canvas_width_px_ / pixels_per_unit_);
+    const float active_h_u = use_crop ? crop_height_u_ : (canvas_height_px_ / pixels_per_unit_);
+    const float cx = use_crop ? crop_center_x_ : ((canvas_width_px_ * 0.5f - origin_x_px_) / pixels_per_unit_);
+    const float cy = use_crop ? crop_center_y_ : ((origin_y_px_ - canvas_height_px_ * 0.5f) / pixels_per_unit_);
 
-    const float px_per_unit = std::min(fw / canvas_w_u, fh / canvas_h_u) * config_.scale;
+    const float px_per_unit = std::min(fw / active_w_u, fh / active_h_u) * config_.scale;
 
     // Click compression envelope (350 ms, bottom-anchored).
     const double click_elapsed = elapsed_time_ - click_started_;
@@ -626,15 +711,11 @@ Csm::CubismMatrix44 FancyL2DModel::ComputeMvp(float* out_bottom_offset_px) const
     const float sway_rad = static_cast<float>(std::sin(sway_time_ * kPi / 2.5) * config_.sway * kPi / 45.0);
     // Negative angle so positive sway matches Pixi's clockwise Y-down visual rotation.
     const float rot_z = -sway_rad;
-    const float half_h_px = (canvas_h_u * 0.5f) * px_per_unit;
+    const float half_h_px = (active_h_u * 0.5f) * px_per_unit;
     const float offset_px = half_h_px * shrink;
     if (out_bottom_offset_px) {
         *out_bottom_offset_px = offset_px;
     }
-
-    // Center model canvas at origin (Live2D originInPixels is top-left, Y-down in px).
-    const float cx = (canvas_width_px_ * 0.5f - origin_x_px_) / pixels_per_unit_;
-    const float cy = (origin_y_px_ - canvas_height_px_ * 0.5f) / pixels_per_unit_;
 
     float m_center[16], m_scale[16], m_rot[16], m_pin[16], m_ndc[16];
     set_translate(m_center, -cx, -cy);

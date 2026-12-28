@@ -18,6 +18,7 @@ final class Live2DSession implements AutoCloseable {
     private double lastY = Double.NaN;
     private Live2DElement owner;
     private DrawnArea drawnArea;
+    private final Live2DDialogue.State dialogueState = new Live2DDialogue.State();
 
     private record DrawnArea(Screen screen, int x, int y, int width, int height) {
         boolean contains(Screen clickedScreen, double mouseX, double mouseY) {
@@ -33,7 +34,8 @@ final class Live2DSession implements AutoCloseable {
         this.settings = settings;
         var source = ModelSource.resolve(Live2DPaths.modelsDir(), settings.model());
         this.instance = new NativeLive2DInstance(source, settings);
-        FancyL2D.LOGGER.debug("Opened native Live2D session for {} ({} FPS target)", settings.model(), settings.fps());
+        FancyL2D.LOGGER.debug("Opened native Live2D session for {} ({})", settings.model(),
+            settings.fps() <= 0 ? "unlimited FPS" : settings.fps() + " FPS target");
     }
 
     boolean isOwnedBy(Live2DElement element) { return owner == element; }
@@ -48,6 +50,7 @@ final class Live2DSession implements AutoCloseable {
         if (owner == element) {
             owner = null;
             drawnArea = null;
+            dialogueState.clearActiveBubble();
         }
     }
 
@@ -90,14 +93,20 @@ final class Live2DSession implements AutoCloseable {
             entranceStarted = true;
             entrance.startPose(instance, slideDurationMs);
         }
-        if (settings.interactive()) {
-            drawnArea = drawn && opacity > 0 ? new DrawnArea(Minecraft.getInstance().screen, x, y, width, height) : null;
+        drawnArea = drawn && opacity > 0 ? new DrawnArea(Minecraft.getInstance().screen, x, y, width, height) : null;
+        if (drawn && opacity > 0 && owner != null && !owner.inEditor()) {
+            if (owner.dialogues.isEmpty()) {
+                dialogueState.clearActiveBubble();
+            } else {
+                Live2DDialogueRenderer.renderBubble(graphics, dialogueState, x, y, width, opacity, now);
+            }
         }
     }
 
     void replayEntrance() { entranceStarted = false; }
 
     void reactToClick(Screen screen, double mouseX, double mouseY) {
+        if (!settings.interactive()) return;
         if (owner == null || drawnArea == null || !ready() || !drawnArea.contains(screen, mouseX, mouseY)
             || !owner.shouldRender() || !owner.isScreenPointVisibleInContainer(mouseX, mouseY)) return;
         try {
@@ -107,6 +116,13 @@ final class Live2DSession implements AutoCloseable {
         } catch (RuntimeException | LinkageError failure) {
             FancyL2D.LOGGER.warn("Could not send click to Live2D model {}", settings.model(), failure);
         }
+    }
+
+    void reactToRightClick(Screen screen, double mouseX, double mouseY) {
+        if (owner == null || owner.inEditor() || owner.dialogues.isEmpty() || drawnArea == null || !ready()
+            || !drawnArea.contains(screen, mouseX, mouseY)
+            || !owner.shouldRender() || !owner.isScreenPointVisibleInContainer(mouseX, mouseY)) return;
+        dialogueState.trigger(owner.dialogues, owner.dialogueMode, owner.dialogueDurationSec);
     }
 
     @Override

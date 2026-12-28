@@ -23,9 +23,14 @@ final class Live2DElementBuilder extends ElementBuilder<Live2DElement, Live2DEdi
         double defaultBlinkRate = element.idle ? Live2DSettings.DEFAULT.blinksPerMinute() : 0;
         element.blinksPerMinute = Live2DSettings.number(input.getValue("live2d_blink_rate"), defaultBlinkRate, 0, 60);
         element.interactive = deserializeBoolean(Live2DSettings.DEFAULT.interactive(), input.getValue("live2d_interactive"));
+        element.autoCrop = deserializeBoolean(Live2DSettings.DEFAULT.autoCrop(), input.getValue("live2d_auto_crop"));
         element.entrance = Live2DEntrance.fromId(input.getValue("live2d_entrance"));
         element.slideDurationMs = Live2DEntrance.slideDuration(input.getValue("live2d_slide_duration_ms"),
             Live2DEntrance.DEFAULT_SLIDE_MS);
+        element.dialogues = Live2DDialogue.parseLines(input.getValue("live2d_dialogues"));
+        element.dialogueMode = DialoguePlaybackMode.fromId(input.getValue("live2d_dialogue_mode"));
+        element.dialogueDurationSec = Live2DDialogue.durationSeconds(input.getValue("live2d_dialogue_duration"),
+            Live2DDialogue.DEFAULT_DURATION_SEC);
         return element;
     }
 
@@ -38,8 +43,12 @@ final class Live2DElementBuilder extends ElementBuilder<Live2DElement, Live2DEdi
         output.putProperty("live2d_fps", element.fps);
         output.putProperty("live2d_blink_rate", element.blinksPerMinute);
         output.putProperty("live2d_interactive", element.interactive);
+        output.putProperty("live2d_auto_crop", element.autoCrop);
         output.putProperty("live2d_entrance", element.entrance.id);
         output.putProperty("live2d_slide_duration_ms", element.slideDurationMs);
+        output.putProperty("live2d_dialogues", Live2DDialogue.joinLines(element.dialogues));
+        output.putProperty("live2d_dialogue_mode", element.dialogueMode.id);
+        output.putProperty("live2d_dialogue_duration", element.dialogueDurationSec);
         return output;
     }
 

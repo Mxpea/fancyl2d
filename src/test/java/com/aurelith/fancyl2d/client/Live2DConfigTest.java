@@ -5,6 +5,9 @@ import static org.junit.jupiter.api.Assertions.*;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Random;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -22,6 +25,8 @@ class Live2DConfigTest {
     @Test void limitsSwayAndFrameRate() {
         assertEquals(0, Live2DSettings.number("-1", 0, 0, 1));
         assertEquals(1, Live2DSettings.number("1.5", 0, 0, 1));
+        assertEquals(Live2DSettings.UNLIMITED_FPS, Live2DSettings.frameRate("0", 60));
+        assertEquals(Live2DSettings.UNLIMITED_FPS, Live2DSettings.frameRate(" 0 ", 60));
         assertEquals(15, Live2DSettings.frameRate("1", 60));
         assertEquals(120, Live2DSettings.frameRate(" 240 ", 60));
     }
@@ -35,5 +40,109 @@ class Live2DConfigTest {
         for (String invalid : new String[]{"../outside.json", outside.toString(), "C:outside.json", "Dragon\\Blue Dragon.model3.json", "Dragon", "missing.json"}) {
             assertThrows(IOException.class, () -> ContainedFile.resolve(root, invalid), invalid);
         }
+    }
+
+    @Test void dialogueModeParsesWithSequentialDefault() {
+        assertEquals(DialoguePlaybackMode.SEQUENTIAL, DialoguePlaybackMode.fromId(null));
+        assertEquals(DialoguePlaybackMode.SEQUENTIAL, DialoguePlaybackMode.fromId("unknown"));
+        assertEquals(DialoguePlaybackMode.SEQUENTIAL, DialoguePlaybackMode.fromId("sequential"));
+        assertEquals(DialoguePlaybackMode.RANDOM, DialoguePlaybackMode.fromId("random"));
+        assertEquals(DialoguePlaybackMode.RANDOM, DialoguePlaybackMode.fromId(" RANDOM "));
+    }
+
+    @Test void dialogueLinesFilterBlanksAndRoundTrip() {
+        assertEquals(List.of(), Live2DDialogue.parseLines(null));
+        assertEquals(List.of(), Live2DDialogue.parseLines("  \n\r\n\t "));
+
+        var parsed = Live2DDialogue.parseLines("  你好世界 \r\n\r\nHello!\r  Line 3  \n");
+        assertEquals(List.of("你好世界", "Hello!", "Line 3"), parsed);
+        assertEquals("你好世界\nHello!\nLine 3", Live2DDialogue.joinLines(parsed));
+        assertEquals(parsed, Live2DDialogue.parseLines(Live2DDialogue.joinLines(parsed)));
+        assertEquals("", Live2DDialogue.joinLines(List.of()));
+    }
+
+    @Test void dialogueDurationClampsAndFallsBack() {
+        assertEquals(Live2DDialogue.DEFAULT_DURATION_SEC,
+            Live2DDialogue.durationSeconds(null, Live2DDialogue.DEFAULT_DURATION_SEC));
+        assertEquals(Live2DDialogue.DEFAULT_DURATION_SEC,
+            Live2DDialogue.durationSeconds("NaN", Live2DDialogue.DEFAULT_DURATION_SEC));
+        assertEquals(Live2DDialogue.MIN_DURATION_SEC,
+            Live2DDialogue.durationSeconds("0.1", Live2DDialogue.DEFAULT_DURATION_SEC));
+        assertEquals(Live2DDialogue.MAX_DURATION_SEC,
+            Live2DDialogue.durationSeconds("99", Live2DDialogue.DEFAULT_DURATION_SEC));
+        assertEquals(4.25, Live2DDialogue.durationSeconds("4.25", Live2DDialogue.DEFAULT_DURATION_SEC));
+    }
+
+    @Test void dialogueSelectionSequentialAndNonRepeatingRandom() {
+        var state = new Live2DDialogue.State();
+        var rng = new Random(42L);
+        var lines = List.of("A", "B", "C");
+
+        assertNull(state.trigger(List.of(), DialoguePlaybackMode.SEQUENTIAL, 3.5, 0L, rng));
+
+        assertEquals("A", state.trigger(lines, DialoguePlaybackMode.SEQUENTIAL, 3.5, 0L, rng));
+        assertEquals("B", state.trigger(lines, DialoguePlaybackMode.SEQUENTIAL, 3.5, 0L, rng));
+        assertEquals("C", state.trigger(lines, DialoguePlaybackMode.SEQUENTIAL, 3.5, 0L, rng));
+        assertEquals("A", state.trigger(lines, DialoguePlaybackMode.SEQUENTIAL, 3.5, 0L, rng));
+
+        var randomState = new Live2DDialogue.State();
+        var seen = new HashSet<String>();
+        String prev = null;
+        for (int i = 0; i < 50; i++) {
+            String next = randomState.trigger(lines, DialoguePlaybackMode.RANDOM, 3.5, i * 1_000_000L, rng);
+            assertNotNull(next);
+            if (prev != null) {
+                assertNotEquals(prev, next, "RANDOM must avoid immediate repeat when >1 line exists");
+            }
+            seen.add(next);
+            prev = next;
+        }
+        assertTrue(seen.size() >= 2, "RANDOM should visit multiple lines");
+
+        var singleState = new Live2DDialogue.State();
+        assertEquals("Only", singleState.trigger(List.of("Only"), DialoguePlaybackMode.RANDOM, 3.5, 0L, rng));
+        assertEquals("Only", singleState.trigger(List.of("Only"), DialoguePlaybackMode.RANDOM, 3.5, 100L, rng));
+    }
+
+    @Test void dialogueAlphaEnvelopeAndExpiry() {
+        assertEquals(0.0f, Live2DDialogue.alpha(-0.1, 3.5));
+        assertEquals(0.0f, Live2DDialogue.alpha(0.0, 3.5));
+        float midFadeIn = Live2DDialogue.alpha(0.09, 3.5);
+        assertTrue(midFadeIn > 0.0f && midFadeIn < 1.0f);
+        assertEquals(1.0f, Live2DDialogue.alpha(1.0, 3.5));
+        float midFadeOut = Live2DDialogue.alpha(3.35, 3.5);
+        assertTrue(midFadeOut > 0.0f && midFadeOut < 1.0f);
+        assertEquals(0.0f, Live2DDialogue.alpha(3.5, 3.5));
+
+        var state = new Live2DDialogue.State();
+        long start = 1_000_000_000L;
+        state.trigger(List.of("Hi"), DialoguePlaybackMode.SEQUENTIAL, 2.0, start, new Random(1L));
+        assertEquals("Hi", state.activeText(start + 500_000_000L));
+        assertEquals(1.0f, state.activeAlpha(start + 500_000_000L));
+        assertNull(state.activeText(start + 2_000_000_000L));
+        assertEquals(0.0f, state.activeAlpha(start + 2_000_000_000L));
+    }
+
+    @Test void dialoguePlacementClampsToScreenBounds() {
+        var centered = Live2DDialogue.placeBubble(200, 100, 120, 100, 30, 640, 360);
+        assertEquals(210, centered.x());
+        assertEquals(100 - 30 - Live2DDialogue.ANCHOR_GAP, centered.y());
+        assertEquals(260, centered.tailX());
+        assertTrue(centered.showTail());
+
+        var leftEdge = Live2DDialogue.placeBubble(0, 120, 40, 120, 30, 640, 360);
+        assertEquals(Live2DDialogue.SCREEN_MARGIN, leftEdge.x());
+        assertTrue(leftEdge.showTail());
+
+        var rightEdge = Live2DDialogue.placeBubble(600, 120, 40, 120, 30, 640, 360);
+        assertEquals(640 - 120 - Live2DDialogue.SCREEN_MARGIN, rightEdge.x());
+        assertTrue(rightEdge.showTail());
+
+        var topEdge = Live2DDialogue.placeBubble(200, 5, 100, 120, 30, 640, 360);
+        assertEquals(Live2DDialogue.SCREEN_MARGIN, topEdge.y());
+        assertFalse(topEdge.showTail());
+
+        var bottomEdge = Live2DDialogue.placeBubble(200, 400, 100, 120, 30, 640, 360);
+        assertEquals(360 - 30 - Live2DDialogue.SCREEN_MARGIN, bottomEdge.y());
     }
 }

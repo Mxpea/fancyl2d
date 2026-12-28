@@ -19,7 +19,7 @@
 extern "C" {
 #endif
 
-/* 24-byte packed configuration struct (no internal padding). */
+/* 28-byte packed configuration struct (no internal padding). */
 typedef struct Fl2dConfig {
     float scale;
     float follow;
@@ -27,6 +27,7 @@ typedef struct Fl2dConfig {
     float blinks_per_minute;
     int32_t idle;
     int32_t interactive;
+    int32_t auto_crop;
 } Fl2dConfig;
 
 /**

@@ -130,8 +130,10 @@ final class NativeLive2DInstance implements AutoCloseable {
         }
 
         long now = System.nanoTime();
-        long minIntervalNanos = 1_000_000_000L / Math.max(15, settings.fps());
-        if (!renderedOnce || (animating && now - lastRenderNanos >= minIntervalNanos)) {
+        boolean frameDue = !renderedOnce
+            || (animating && (settings.fps() <= 0
+                || now - lastRenderNanos >= 1_000_000_000L / Math.max(15, settings.fps())));
+        if (frameDue) {
             float dt = renderedOnce
                 ? (float) Math.clamp((now - lastRenderNanos) / 1_000_000_000.0, 0.0, 0.1)
                 : 0.0f;
