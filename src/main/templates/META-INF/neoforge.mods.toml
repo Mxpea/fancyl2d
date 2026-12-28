@@ -20,16 +20,22 @@ version="${mod_version}" #mandatory
 # A display name for the mod
 displayName="${mod_name}" #mandatory
 iconFile="fancyl2d-icon.png"
+logoFile="fancyl2d-banner.png"
+logoBlur=true
 
 # The authors of the mod, displayed in the mod UI (optional)
 authors="Aurelith"
 
 # The description text for the mod (multi line!) (#mandatory)
 description='''
+为Fancymenu添加了l2d模型支持
+
+=========================
 !!AI GENERATE NOTICE!!
 this mod (partially) used ai
+
 =========================
-为Fancymenu添加了l2d模型支持
+项目横幅（Banner）的 Logo 风格参考自 Aikoyori/ProgrammingVTuberLogos (https://github.com/Aikoyori/ProgrammingVTuberLogos)（by Aikoyori），该横幅图片遵循 CC BY-NC-SA 4.0 (https://creativecommons.org/licenses/by-nc-sa/4.0/) 协议（署名-非商业性使用-相同方式共享），不适用于代码部分的 MIT 协议。
 '''
 
 # The [[mixins]] block allows you to declare your mixin config to FML so that it gets loaded.
