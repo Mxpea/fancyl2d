@@ -145,4 +145,32 @@ class Live2DConfigTest {
         var bottomEdge = Live2DDialogue.placeBubble(200, 400, 100, 120, 30, 640, 360);
         assertEquals(360 - 30 - Live2DDialogue.SCREEN_MARGIN, bottomEdge.y());
     }
+
+    @Test void fitBoundsTightensFrameAndPreservesCenter() {
+        var narrow = Live2DModelMetrics.fitBounds(100, 50, 92, 118, 0.6263f);
+        assertEquals(74, narrow.width());
+        assertEquals(118, narrow.height());
+        assertEquals(109, narrow.x());
+        assertEquals(50, narrow.y());
+
+        var shorter = Live2DModelMetrics.fitBounds(20, 10, 100, 240, 1.0f);
+        assertEquals(100, shorter.width());
+        assertEquals(100, shorter.height());
+        assertEquals(20, shorter.x());
+        assertEquals(80, shorter.y());
+
+        var alreadyTight = Live2DModelMetrics.fitBounds(109, 50, 74, 118, 0.6263f);
+        assertEquals(new Live2DModelMetrics.FittedBounds(109, 50, 74, 118), alreadyTight);
+
+        assertEquals(new Live2DModelMetrics.FittedBounds(10, 20, 92, 118),
+            Live2DModelMetrics.fitBounds(10, 20, 92, 118, 0.0f));
+        assertEquals(new Live2DModelMetrics.FittedBounds(10, 20, 92, 118),
+            Live2DModelMetrics.fitBounds(10, 20, 92, 118, Float.NaN));
+
+        Live2DModelMetrics.record("builtin:aurelith", 1.0f, 0.6263f);
+        var cached = Live2DModelMetrics.cached("builtin:aurelith");
+        assertNotNull(cached);
+        assertEquals(1.0f, cached.active(false), 1e-4f);
+        assertEquals(0.6263f, cached.active(true), 1e-4f);
+    }
 }

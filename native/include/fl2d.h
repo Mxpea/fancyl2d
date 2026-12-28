@@ -51,6 +51,14 @@ FL2D_API void* fl2d_create_model(const char* model_dir, const char* model_json_n
 FL2D_API void fl2d_set_config(void* handle, const Fl2dConfig* config);
 
 /**
+ * Return the model's logical framing aspect ratio (width / height).
+ * When auto_crop is non-zero and cached static crop bounds exist, returns
+ * the padded cropped bounding-box aspect ratio; otherwise returns the full
+ * canvas aspect ratio. Performs zero OpenGL calls; returns 0.0f if invalid.
+ */
+FL2D_API float fl2d_get_aspect_ratio(void* handle, int32_t auto_crop);
+
+/**
  * Start entrance inertia pose offset (from_x, from_y in {-1, 0, 1}).
  */
 FL2D_API void fl2d_start_entrance(void* handle, int32_t from_x, int32_t from_y, int32_t duration_ms);

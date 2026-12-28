@@ -44,6 +44,7 @@ final class Fl2dNative implements AutoCloseable {
     private final MethodHandle initFn;
     private final MethodHandle createModelFn;
     private final MethodHandle setConfigFn;
+    private final MethodHandle getAspectRatioFn;
     private final MethodHandle startEntranceFn;
     private final MethodHandle resizeFboFn;
     private final MethodHandle updateFn;
@@ -63,6 +64,8 @@ final class Fl2dNative implements AutoCloseable {
             FunctionDescriptor.of(ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
         this.setConfigFn = downcallVoid(linker, lookup, "fl2d_set_config",
             FunctionDescriptor.ofVoid(ValueLayout.ADDRESS, ValueLayout.ADDRESS));
+        this.getAspectRatioFn = downcall(linker, lookup, "fl2d_get_aspect_ratio",
+            FunctionDescriptor.of(ValueLayout.JAVA_FLOAT, ValueLayout.ADDRESS, ValueLayout.JAVA_INT));
         this.startEntranceFn = downcallVoid(linker, lookup, "fl2d_start_entrance",
             FunctionDescriptor.ofVoid(ValueLayout.ADDRESS, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT, ValueLayout.JAVA_INT));
         this.resizeFboFn = downcall(linker, lookup, "fl2d_resize_fbo",
@@ -134,6 +137,14 @@ final class Fl2dNative implements AutoCloseable {
             MemorySegment cfg = call.allocate(CONFIG_LAYOUT);
             settings.writeToNativeConfig(cfg);
             setConfigFn.invokeExact(handle, cfg);
+        } catch (Throwable t) {
+            throw propagate(t);
+        }
+    }
+
+    float getAspectRatio(MemorySegment handle, boolean autoCrop) {
+        try {
+            return (float) getAspectRatioFn.invokeExact(handle, autoCrop ? 1 : 0);
         } catch (Throwable t) {
             throw propagate(t);
         }

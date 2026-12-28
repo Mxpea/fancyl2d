@@ -9,7 +9,7 @@ import net.minecraft.client.gui.screens.Screen;
 /** Owns one native Live2D instance independently of the lifetime of a FancyMenu element object. */
 final class Live2DSession implements AutoCloseable {
     private static final long LOAD_TIMEOUT = 30_000_000_000L;
-    final Live2DSettings settings;
+    private Live2DSettings settings;
     private final NativeLive2DInstance instance;
     private final long started = System.nanoTime();
     private long entranceStart;
@@ -36,6 +36,22 @@ final class Live2DSession implements AutoCloseable {
         this.instance = new NativeLive2DInstance(source, settings);
         FancyL2D.LOGGER.debug("Opened native Live2D session for {} ({})", settings.model(),
             settings.fps() <= 0 ? "unlimited FPS" : settings.fps() + " FPS target");
+    }
+
+    Live2DSettings settings() { return settings; }
+
+    boolean matchesModel(Live2DSettings other) {
+        return settings.model().equals(other.model());
+    }
+
+    void updateSettings(Live2DSettings updated) {
+        if (this.settings.equals(updated)) return;
+        this.settings = updated;
+        lastX = lastY = Double.NaN;
+        if (updated.follow() <= 0) {
+            instance.setDragging(0.0f, 0.0f);
+        }
+        instance.updateSettings(updated);
     }
 
     boolean isOwnedBy(Live2DElement element) { return owner == element; }

@@ -160,6 +160,15 @@ FL2D_API void fl2d_set_config(void* handle, const Fl2dConfig* config) {
     }
 }
 
+FL2D_API float fl2d_get_aspect_ratio(void* handle, int32_t auto_crop) {
+    if (!handle) return 0.0f;
+    try {
+        return static_cast<fl2d::FancyL2DModel*>(handle)->GetAspectRatio(auto_crop != 0);
+    } catch (...) {
+        return 0.0f;
+    }
+}
+
 FL2D_API void fl2d_start_entrance(void* handle, int32_t from_x, int32_t from_y, int32_t duration_ms) {
     if (!handle) return;
     try {

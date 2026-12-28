@@ -479,6 +479,20 @@ void FancyL2DModel::SetConfig(const Fl2dConfig& config) {
     }
 }
 
+float FancyL2DModel::GetAspectRatio(bool auto_crop) const {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    if (!has_model_) {
+        return 0.0f;
+    }
+    if (auto_crop && has_crop_bounds_ && crop_height_u_ > 1e-4f) {
+        return crop_width_u_ / crop_height_u_;
+    }
+    if (canvas_height_px_ > 1e-4f) {
+        return canvas_width_px_ / canvas_height_px_;
+    }
+    return 0.0f;
+}
+
 void FancyL2DModel::StartEntrance(int32_t from_x, int32_t from_y, int32_t duration_ms) {
     std::lock_guard<std::mutex> lock(state_mutex_);
     entrance_dir_x_ = std::clamp(from_x, -1, 1);

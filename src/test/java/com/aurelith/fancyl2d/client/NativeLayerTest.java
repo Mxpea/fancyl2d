@@ -173,6 +173,12 @@ class NativeLayerTest {
                 MemorySegment model = modelRef.get();
                 assertFalse(model.equals(MemorySegment.NULL), () -> "createModel failed: " + loadErr.get());
 
+                float canvasAspect = api.getAspectRatio(model, false);
+                float croppedAspect = api.getAspectRatio(model, true);
+                assertTrue(canvasAspect > 0.99f && canvasAspect < 1.01f, "canvasAspect=" + canvasAspect);
+                assertTrue(croppedAspect > 0.55f && croppedAspect < 0.70f && croppedAspect < canvasAspect,
+                    "croppedAspect=" + croppedAspect);
+
                 api.setConfig(model, new Live2DSettings("builtin:aurelith", 1.0, 0.65, true, 0.4, 60, 15.0, true, false));
                 int texId = api.resizeFbo(model, 256, 256);
                 assertTrue(texId != 0, () -> "resizeFbo failed: " + api.lastError());

@@ -282,6 +282,14 @@ int main(int argc, char** argv) {
     CHECK(handle != nullptr, "fl2d_create_model on background thread failed: " + bg_err);
     std::cout << "[PASS] fl2d_create_model (background thread, zero GL calls)\n";
 
+    CHECK(fl2d_get_aspect_ratio(nullptr, 1) == 0.0f, "fl2d_get_aspect_ratio(nullptr) must return 0.0f");
+    const float canvas_aspect = fl2d_get_aspect_ratio(handle, 0);
+    const float crop_aspect = fl2d_get_aspect_ratio(handle, 1);
+    std::cout << "[INFO] aspect ratios: canvas=" << canvas_aspect << " cropped=" << crop_aspect << "\n";
+    CHECK(canvas_aspect > 0.99f && canvas_aspect < 1.01f, "Expected ~1.0 canvas aspect ratio");
+    CHECK(crop_aspect > 0.55f && crop_aspect < 0.70f && crop_aspect < canvas_aspect,
+          "Expected cropped aspect ratio in (0.55, 0.70) and < canvas aspect");
+
     // Test 5: Set deliberate non-default OpenGL state.
     GLuint dummy_fbo = 0, dummy_fbo_tex = 0, dummy_vao = 0, dummy_vbo = 0, dummy_tex[4]{};
     GLuint dummy_samplers[4]{};

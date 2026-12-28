@@ -6,6 +6,7 @@ import com.mojang.blaze3d.systems.RenderSystem;
 import java.io.IOException;
 import java.lang.foreign.MemorySegment;
 import java.nio.file.Path;
+import java.util.function.Consumer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.renderer.RenderPipelines;
@@ -15,10 +16,11 @@ final class NativeLive2DInstance implements AutoCloseable {
 
     private enum LoadState { LOADING, READY, FAILED }
 
-    private final Live2DSettings settings;
+    private volatile Live2DSettings settings;
     private final Object lifecycleLock = new Object();
 
     private volatile LoadState loadState = LoadState.LOADING;
+    private volatile boolean forceRedraw;
     private MemorySegment handle = MemorySegment.NULL;
     private boolean closed;
 
@@ -45,12 +47,15 @@ final class NativeLive2DInstance implements AutoCloseable {
                 loadState = LoadState.FAILED;
                 return;
             }
-            api.setConfig(created, settings);
+            float canvasAspect = api.getAspectRatio(created, false);
+            float croppedAspect = api.getAspectRatio(created, true);
+            Live2DModelMetrics.record(settings.model(), canvasAspect, croppedAspect);
             boolean shouldDestroy = false;
             synchronized (lifecycleLock) {
                 if (closed) {
                     shouldDestroy = true;
                 } else {
+                    api.setConfig(created, this.settings);
                     handle = created;
                     loadState = LoadState.READY;
                 }
@@ -70,6 +75,50 @@ final class NativeLive2DInstance implements AutoCloseable {
 
     boolean failed() {
         return loadState == LoadState.FAILED;
+    }
+
+    void updateSettings(Live2DSettings updated) {
+        MemorySegment h;
+        synchronized (lifecycleLock) {
+            this.settings = updated;
+            h = closed ? MemorySegment.NULL : handle;
+        }
+        if (!h.equals(MemorySegment.NULL) && NativeRuntime.isReady()) {
+            NativeRuntime.api().setConfig(h, updated);
+            forceRedraw = true;
+        }
+    }
+
+    static void probeAspectRatiosAsync(String modelId, Consumer<Live2DModelMetrics.AspectRatios> onReady) {
+        var existing = Live2DModelMetrics.cached(modelId);
+        if (existing != null) {
+            onReady.accept(existing);
+            return;
+        }
+        if (!NativeRuntime.isReady() || modelId == null || modelId.isBlank()) return;
+        Fl2dNative api = NativeRuntime.api();
+        Thread.ofVirtual().name("FancyL2D Metrics probe").start(() -> {
+            try {
+                var source = ModelSource.resolve(Live2DPaths.modelsDir(), modelId);
+                Path modelDir = source.resolveDirectoryForNative();
+                MemorySegment created = api.createModel(modelDir, source.fileName());
+                if (created.equals(MemorySegment.NULL)) {
+                    FancyL2D.LOGGER.warn("Could not probe aspect ratio for {} ({}): {}",
+                        modelId, source.fileName(), api.lastError());
+                    return;
+                }
+                float canvasAspect = api.getAspectRatio(created, false);
+                float croppedAspect = api.getAspectRatio(created, true);
+                Live2DModelMetrics.record(modelId, canvasAspect, croppedAspect);
+                Minecraft.getInstance().execute(() -> {
+                    destroyHandleSafely(created);
+                    var resolved = Live2DModelMetrics.cached(modelId);
+                    if (resolved != null) onReady.accept(resolved);
+                });
+            } catch (IOException | RuntimeException | LinkageError failure) {
+                FancyL2D.LOGGER.warn("Could not probe Live2D model metrics for {}", modelId, failure);
+            }
+        });
     }
 
     void setAnimating(boolean running) {
@@ -129,11 +178,14 @@ final class NativeLive2DInstance implements AutoCloseable {
             renderedOnce = false;
         }
 
+        Live2DSettings currentSettings = this.settings;
         long now = System.nanoTime();
-        boolean frameDue = !renderedOnce
-            || (animating && (settings.fps() <= 0
-                || now - lastRenderNanos >= 1_000_000_000L / Math.max(15, settings.fps())));
+        boolean redrawNow = forceRedraw;
+        boolean frameDue = !renderedOnce || redrawNow
+            || (animating && (currentSettings.fps() <= 0
+                || now - lastRenderNanos >= 1_000_000_000L / Math.max(15, currentSettings.fps())));
         if (frameDue) {
+            forceRedraw = false;
             float dt = renderedOnce
                 ? (float) Math.clamp((now - lastRenderNanos) / 1_000_000_000.0, 0.0, 0.1)
                 : 0.0f;

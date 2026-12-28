@@ -18,6 +18,8 @@
   "fancyl2d.menu.interaction": "Interaction & Dialogue",
   "fancyl2d.scale": "Scale",
   "fancyl2d.auto_crop": "Auto-crop transparent area: %s",
+  "fancyl2d.fit_aspect": "Fit frame to model ratio",
+  "fancyl2d.fit_aspect.hint": "Shrinks empty margin around the element frame to match the model's aspect ratio.",
   "fancyl2d.fps": "Render FPS limit: %s",
   "fancyl2d.fps.value": "%s FPS",
   "fancyl2d.fps.unlimited": "Unlimited",

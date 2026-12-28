@@ -18,6 +18,8 @@
   "fancyl2d.menu.interaction": "交互与对话",
   "fancyl2d.scale": "缩放比例",
   "fancyl2d.auto_crop": "自动裁剪透明区域：%s",
+  "fancyl2d.fit_aspect": "贴合模型比例",
+  "fancyl2d.fit_aspect.hint": "按当前模型宽高比收缩元素外框，消除多余透明选区。",
   "fancyl2d.fps": "渲染帧率限制：%s",
   "fancyl2d.fps.value": "%s FPS",
   "fancyl2d.fps.unlimited": "无限制",

@@ -18,9 +18,13 @@ final class Live2DSessions {
     static Live2DSession acquire(Key key, Live2DElement owner, Live2DSettings settings) throws IOException {
         syncWorld();
         var session = SESSIONS.get(key);
-        if (session != null && !session.settings.equals(settings)) {
-            discard(key, session);
-            session = null;
+        if (session != null) {
+            if (session.matchesModel(settings)) {
+                session.updateSettings(settings);
+            } else {
+                discard(key, session);
+                session = null;
+            }
         }
         if (session == null) {
             session = new Live2DSession(settings);

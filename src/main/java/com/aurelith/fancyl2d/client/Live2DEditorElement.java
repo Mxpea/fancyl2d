@@ -60,9 +60,19 @@ final class Live2DEditorElement extends AbstractEditorElement<Live2DEditorElemen
 
         addToggleContextMenuEntryTo(submenu, "fancyl2d_auto_crop", Live2DEditorElement.class,
                 e -> e.element.autoCrop,
-                (e, enabled) -> e.element.autoCrop = enabled,
+                (e, enabled) -> {
+                    e.element.autoCrop = enabled;
+                    if (enabled) {
+                        e.requestFitFrame(true, false);
+                    }
+                },
                 "fancyl2d.auto_crop")
             .setIcon(MaterialIcons.CROP);
+
+        submenu.addClickableEntry("fancyl2d_fit_aspect", Component.translatable("fancyl2d.fit_aspect"),
+                (menu, entry) -> requestFitFrame(element.autoCrop, true))
+            .setIcon(MaterialIcons.ASPECT_RATIO)
+            .setTooltipSupplier((menu, entry) -> UITooltip.of(Component.translatable("fancyl2d.fit_aspect.hint")));
 
         var fpsMenu = new ContextMenu();
         for (int preset : FPS_PRESETS) {
@@ -237,6 +247,42 @@ final class Live2DEditorElement extends AbstractEditorElement<Live2DEditorElemen
 
         rightClickMenu.addSubMenuEntry("fancyl2d_menu_interaction", Component.translatable("fancyl2d.menu.interaction"), submenu)
             .setIcon(MaterialIcons.CHAT);
+    }
+
+    private void requestFitFrame(boolean useCropped, boolean createOwnSnapshot) {
+        String modelId = element.model;
+        if (modelId == null || modelId.isBlank()) return;
+        var cached = Live2DModelMetrics.cached(modelId);
+        if (cached != null) {
+            applyFitFrame(cached, useCropped, createOwnSnapshot);
+            return;
+        }
+        NativeLive2DInstance.probeAspectRatiosAsync(modelId, ratios -> {
+            if (LayoutEditorScreen.getCurrentInstance() == editor
+                && modelId.equals(element.model)
+                && (!useCropped || element.autoCrop)) {
+                applyFitFrame(ratios, useCropped, true);
+            }
+        });
+    }
+
+    private void applyFitFrame(Live2DModelMetrics.AspectRatios ratios, boolean useCropped, boolean createOwnSnapshot) {
+        int oldX = element.getAbsoluteX();
+        int oldY = element.getAbsoluteY();
+        int oldW = element.getAbsoluteWidth();
+        int oldH = element.getAbsoluteHeight();
+        var fitted = Live2DModelMetrics.fitBounds(oldX, oldY, oldW, oldH, ratios.active(useCropped));
+        if (fitted.width() == oldW && fitted.height() == oldH) return;
+        Object before = createOwnSnapshot ? createSnapshot() : null;
+        setOwnWidth(fitted.width());
+        setOwnHeight(fitted.height());
+        rebaseAutoSizing();
+        if (!element.isArrangedByContainer()) {
+            moveToScreenPosition(fitted.x(), fitted.y());
+        }
+        if (before != null) {
+            saveSnapshot(before);
+        }
     }
 
     private static Component themedValue(Component text) {

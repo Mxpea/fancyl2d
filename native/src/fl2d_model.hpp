@@ -53,6 +53,7 @@ public:
         std::string& err);
 
     void SetConfig(const Fl2dConfig& config);
+    float GetAspectRatio(bool auto_crop) const;
     void StartEntrance(int32_t from_x, int32_t from_y, int32_t duration_ms);
     void SetDragging(float x, float y) override;
     void Update(float delta_seconds);
@@ -133,7 +134,7 @@ private:
     float drag_x_ = 0.0f;
     float drag_y_ = 0.0f;
     bool has_model_ = false;
-    std::mutex state_mutex_;
+    mutable std::mutex state_mutex_;
 };
 
 } // namespace fl2d

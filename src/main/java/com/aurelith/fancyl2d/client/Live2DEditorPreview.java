@@ -13,7 +13,7 @@ final class Live2DEditorPreview {
     private static LayoutEditorScreen editor;
     private static String selectedElement;
     private static Live2DSession session;
-    private static Live2DSettings failedSettings;
+    private static String failedModel;
     private static long lastRender;
 
     static boolean selected(LayoutEditorScreen layoutEditor, Live2DElement element) {
@@ -44,9 +44,15 @@ final class Live2DEditorPreview {
         int height = element.getAbsoluteHeight();
         if (width <= 0 || height <= 0) return null;
         var settings = element.settings();
-        if (session != null && !session.settings.equals(settings)) closeSession();
+        if (session != null) {
+            if (session.matchesModel(settings)) {
+                session.updateSettings(settings);
+            } else {
+                closeSession();
+            }
+        }
         if (settings.model().isBlank()) return null;
-        if (settings.equals(failedSettings)) return "fancyl2d.load_error";
+        if (settings.model().equals(failedModel)) return "fancyl2d.load_error";
         var runtimeStatus = NativeRuntime.status();
         if (runtimeStatus != Live2DLoadStatus.READY) {
             closeSession();
@@ -63,7 +69,7 @@ final class Live2DEditorPreview {
             if (session.failed()) {
                 FancyL2D.LOGGER.warn("Live2D editor preview failed or timed out for {}", settings.model());
                 closeSession();
-                failedSettings = settings;
+                failedModel = settings.model();
                 return "fancyl2d.load_error";
             }
             lastRender = System.nanoTime();
@@ -74,7 +80,7 @@ final class Live2DEditorPreview {
             return null;
         } catch (IOException | RuntimeException | LinkageError failure) {
             closeSession();
-            failedSettings = settings;
+            failedModel = settings.model();
             FancyL2D.LOGGER.warn("Could not render Live2D editor preview for {}", settings.model(), failure);
             return "fancyl2d.load_error";
         }
@@ -105,7 +111,7 @@ final class Live2DEditorPreview {
             try {
                 session.updateAnimation(true);
             } catch (RuntimeException | LinkageError failure) {
-                failedSettings = session.settings;
+                failedModel = session.settings().model();
                 closeSession();
                 FancyL2D.LOGGER.warn("Could not pause Live2D editor preview", failure);
             }
@@ -116,7 +122,7 @@ final class Live2DEditorPreview {
         closeSession();
         editor = null;
         selectedElement = null;
-        failedSettings = null;
+        failedModel = null;
     }
 
     private static void closeSession() {
