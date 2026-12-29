@@ -556,20 +556,38 @@ bool FancyL2DModel::LoadFromDisk(
         _look->SetParameters(look_params);
 
         // Cache custom eye blink parameter indices (prefer model3.json EyeBlink group).
-        const Csm::csmInt32 eye_group_count = setting.GetEyeBlinkParameterCount();
-        for (Csm::csmInt32 i = 0; i < eye_group_count; ++i) {
-            const int32_t idx = _model->GetParameterIndex(setting.GetEyeBlinkParameterId(i));
+        // Redirect through physics3.json only when the driving input is itself an eye open/blink param.
+        auto resolve_eye_blink_param = [&](Csm::CubismIdHandle raw_id) -> Csm::CubismIdHandle {
+            if (!raw_id) return nullptr;
+            const char* raw_str = raw_id->GetString().GetRawString();
+            const auto redirected = resolve_tracking_param(_model, id_mgr, raw_str, physics_redirects);
+            if (!redirected || redirected == raw_id) {
+                return raw_id;
+            }
+            const char* red_str = redirected->GetString().GetRawString();
+            const std::string lower = is_non_empty(red_str) ? to_lower_ascii(red_str) : std::string();
+            if (lower.find("eye") != std::string::npos &&
+                (lower.find("open") != std::string::npos || lower.find("blink") != std::string::npos)) {
+                return redirected;
+            }
+            return raw_id;
+        };
+        auto add_eye_param = [&](Csm::CubismIdHandle raw_id) {
+            const auto resolved = resolve_eye_blink_param(raw_id);
+            if (!resolved) return;
+            const int32_t idx = _model->GetParameterIndex(resolved);
             if (idx >= 0 && idx < _model->GetParameterCount() &&
                 std::find(eye_param_indices_.begin(), eye_param_indices_.end(), idx) == eye_param_indices_.end()) {
                 eye_param_indices_.push_back(idx);
             }
+        };
+        const Csm::csmInt32 eye_group_count = setting.GetEyeBlinkParameterCount();
+        for (Csm::csmInt32 i = 0; i < eye_group_count; ++i) {
+            add_eye_param(setting.GetEyeBlinkParameterId(i));
         }
         if (eye_param_indices_.empty()) {
             for (const char* fallback_id : {Csm::DefaultParameterId::ParamEyeLOpen, Csm::DefaultParameterId::ParamEyeROpen}) {
-                const int32_t idx = _model->GetParameterIndex(id_mgr->GetId(fallback_id));
-                if (idx >= 0 && idx < _model->GetParameterCount()) {
-                    eye_param_indices_.push_back(idx);
-                }
+                add_eye_param(id_mgr->GetId(fallback_id));
             }
         }
 
@@ -877,18 +895,8 @@ void FancyL2DModel::Update(float delta_seconds) {
         _breath->UpdateParameters(_model, dt);
     }
 
-    // Physics & Pose.
-    if (_physics) {
-        _physics->Evaluate(_model, dt);
-    }
-    if (_pose) {
-        _pose->UpdateParameters(_model, dt);
-    }
-
-    // Post-physics entrance inertia.
-    UpdateEntranceState();
-
-    // Post-physics custom eye blink combined with click reaction closure.
+    // Pre-physics custom eye blink combined with click reaction closure so blink-driven
+    // physics (e.g. eye jelly / eyelash bounce) receives eyelid motion.
     if (config_.blinks_per_minute > 0.0f && elapsed_time_ >= next_blink_) {
         blink_started_ = elapsed_time_;
         next_blink_ = elapsed_time_ + NextBlinkInterval();
@@ -903,6 +911,17 @@ void FancyL2DModel::Update(float delta_seconds) {
             _model->SetParameterValue(eye_idx, 0.0f, closure);
         }
     }
+
+    // Physics & Pose.
+    if (_physics) {
+        _physics->Evaluate(_model, dt);
+    }
+    if (_pose) {
+        _pose->UpdateParameters(_model, dt);
+    }
+
+    // Post-physics entrance inertia.
+    UpdateEntranceState();
 
     _model->Update();
 }
