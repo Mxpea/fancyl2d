@@ -939,6 +939,9 @@ void downsample_2x2_premultiplied(
 }
 
 void ensure_fits_max_texture_size(PendingTexture& pt, int max_tex) {
+    if (!pt.data()) {
+        return;
+    }
     while (pt.width > max_tex || pt.height > max_tex) {
         int next_w = 0;
         int next_h = 0;
@@ -956,6 +959,10 @@ void ensure_fits_max_texture_size(PendingTexture& pt, int max_tex) {
 int32_t FancyL2DModel::EnsureGlResourcesProgressive(std::string& err) {
     if (gl_initialized_) {
         return 0;
+    }
+    if (gl_upload_failed_) {
+        err = "Previous GPU texture upload failed";
+        return -1;
     }
     if (!has_model_ || !_model) {
         err = "Model is not loaded";
@@ -986,6 +993,14 @@ int32_t FancyL2DModel::EnsureGlResourcesProgressive(std::string& err) {
                 return 1; // Upload remaining textures on subsequent frames.
             }
 
+            if (!pt.data()) {
+                gl_upload_failed_ = true;
+                pending_textures_.clear();
+                pending_textures_.shrink_to_fit();
+                err = "Missing CPU texture pixel buffer";
+                return -1;
+            }
+
             ensure_fits_max_texture_size(pt, max_tex);
 
             GLuint tex = 0;
@@ -1000,9 +1015,13 @@ int32_t FancyL2DModel::EnsureGlResourcesProgressive(std::string& err) {
             if (gl_err != GL_NO_ERROR || alloc_w <= 0) {
                 glBindTexture(GL_TEXTURE_2D, 0);
                 glDeleteTextures(1, &tex);
-                pt.release();
+                const int failed_w = pt.width;
+                const int failed_h = pt.height;
+                gl_upload_failed_ = true;
+                pending_textures_.clear();
+                pending_textures_.shrink_to_fit();
                 err = "Texture upload failed (glError=" + std::to_string(gl_err) +
-                      ", size=" + std::to_string(pt.width) + "x" + std::to_string(pt.height) +
+                      ", size=" + std::to_string(failed_w) + "x" + std::to_string(failed_h) +
                       ", max=" + std::to_string(max_tex) + ")";
                 return -1;
             }
@@ -1159,6 +1178,7 @@ void FancyL2DModel::DestroyGlResources() {
     next_texture_upload_ = 0;
     gl_initialized_ = false;
     textures_uploaded_ = false;
+    gl_upload_failed_ = false;
 }
 
 } // namespace fl2d

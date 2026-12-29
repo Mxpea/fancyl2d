@@ -349,7 +349,11 @@ void ClippingManagerGL33::SetupClippingContext(
     if (using_clip_count > GetMaxAtlasMaskCount()) {
         // Dynamically fall back to high-precision per-drawable masks if active masks exceed atlas capacity.
         renderer->UseHighPrecisionMask(true);
-        SetupMatrixForHighPrecision(model, false, object_type, renderer->GetMvpMatrix());
+        if (object_type == Csm::Rendering::CubismRenderer::DrawableObjectType_Offscreen) {
+            SetupMatrixForHighPrecision(model, false, object_type, renderer->GetMvpMatrix());
+        } else {
+            SetupMatrixForHighPrecision(model, false, object_type);
+        }
         return;
     }
 

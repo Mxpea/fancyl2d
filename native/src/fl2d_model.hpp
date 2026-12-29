@@ -116,6 +116,7 @@ private:
     std::vector<GLuint> uploaded_textures_;
     bool gl_initialized_ = false;
     bool textures_uploaded_ = false;
+    bool gl_upload_failed_ = false;
 
     // Model offscreen target.
     RenderTargetGL33 fbo_;

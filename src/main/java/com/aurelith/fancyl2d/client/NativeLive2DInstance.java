@@ -251,12 +251,14 @@ final class NativeLive2DInstance implements AutoCloseable {
                     return false;
                 }
                 if (renderRc < 0) {
-                    if (now - lastRenderErrorLogNanos >= RENDER_ERROR_LOG_INTERVAL_NANOS) {
+                    if (lastRenderErrorLogNanos == 0L
+                        || now - lastRenderErrorLogNanos >= RENDER_ERROR_LOG_INTERVAL_NANOS) {
                         lastRenderErrorLogNanos = now;
                         FancyL2D.LOGGER.warn("fl2d_render failed for {} (code {}): {}",
                             currentSettings.model(), renderRc, api.lastError());
                     }
                     if (!renderedOnce) {
+                        loadState = LoadState.FAILED;
                         return false;
                     }
                 } else {
