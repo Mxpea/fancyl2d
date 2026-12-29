@@ -13,7 +13,7 @@ import java.util.Locale;
 record ModelSource(String fileName, Path directory) {
     static final String DEFAULT_ID = "builtin:aurelith";
     private static final String LEGACY_ID = "builtin:dragon_balanced";
-    private static final String DEFAULT_FILE = "Dragon_Balanced.model3.json";
+    static final String DEFAULT_FILE = "Dragon_Balanced.model3.json";
     private static final String BUILTIN_ROOT = "/fancyl2d/models/Aurelith/";
     private static final List<String> BUILTIN_ASSETS = List.of(
         "Dragon_Balanced.model3.json",

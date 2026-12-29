@@ -204,7 +204,7 @@ record ModelMetadata(
 
     static int[] readImageDimensions(Path imagePath) {
         try (InputStream in = Files.newInputStream(imagePath)) {
-            byte[] header = in.readNBytes(24);
+            byte[] header = in.readNBytes(26);
             if (header.length >= 24 && isPng(header)) {
                 int w = readIntBE(header, 16);
                 int h = readIntBE(header, 20);
@@ -218,7 +218,8 @@ record ModelMetadata(
             if (header.length >= 4 && (header[0] & 0xFF) == 0xFF && (header[1] & 0xFF) == 0xD8) {
                 return readJpegDimensions(imagePath);
             }
-            if (header.length >= 18) {
+            if (header.length >= 18
+                && imagePath.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".tga")) {
                 int colorMapType = header[1] & 0xFF;
                 int imageType = header[2] & 0xFF;
                 if ((colorMapType == 0 || colorMapType == 1) && isTgaImageType(imageType)) {
@@ -250,7 +251,10 @@ record ModelMetadata(
                     readTotal++;
                     if (marker < 0) return null;
                 } while (marker == 0xFF);
-                if (marker == 0x00 || marker == 0x01 || (marker >= 0xD0 && marker <= 0xD9)) {
+                if (marker == 0xD9 || marker == 0xDA) {
+                    return null;
+                }
+                if (marker == 0x00 || marker == 0x01 || (marker >= 0xD0 && marker <= 0xD8)) {
                     continue;
                 }
                 int lenHi = in.read();

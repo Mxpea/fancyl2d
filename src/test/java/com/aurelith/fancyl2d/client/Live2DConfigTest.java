@@ -293,6 +293,47 @@ class Live2DConfigTest {
         assertTrue(synthMeta.hasLipSync());
         assertFalse(synthMeta.hasPhysics());
         assertFalse(synthMeta.hasPose());
+
+        // BMP header (26 bytes, negative top-down height).
+        byte[] bmpHeader = new byte[26];
+        bmpHeader[0] = 'B';
+        bmpHeader[1] = 'M';
+        // width = 512 (little-endian at offset 18)
+        bmpHeader[18] = 0x00;
+        bmpHeader[19] = 0x02;
+        // height = -256 (0xFFFFFF00 little-endian at offset 22)
+        bmpHeader[22] = 0x00;
+        bmpHeader[23] = (byte) 0xFF;
+        bmpHeader[24] = (byte) 0xFF;
+        bmpHeader[25] = (byte) 0xFF;
+        Path bmpFile = texDir.resolve("c.bmp");
+        Files.write(bmpFile, bmpHeader);
+        assertArrayEquals(new int[]{512, 256}, ModelMetadata.readImageDimensions(bmpFile));
+
+        // TGA fallback only applies to .tga files.
+        byte[] tgaHeader = new byte[18];
+        tgaHeader[2] = 2; // uncompressed true-color
+        tgaHeader[12] = 0x40;
+        tgaHeader[13] = 0x01; // width = 320
+        tgaHeader[14] = (byte) 0xF0;
+        tgaHeader[15] = 0x00; // height = 240
+        Path tgaFile = texDir.resolve("d.tga");
+        Path binFile = texDir.resolve("d.bin");
+        Files.write(tgaFile, tgaHeader);
+        Files.write(binFile, tgaHeader);
+        assertArrayEquals(new int[]{320, 240}, ModelMetadata.readImageDimensions(tgaFile));
+        assertNull(ModelMetadata.readImageDimensions(binFile));
+
+        // JPEG stops scanning at SOS (0xFF 0xDA) instead of parsing entropy data.
+        byte[] jpegSosBeforeSof = new byte[]{
+            (byte) 0xFF, (byte) 0xD8,
+            (byte) 0xFF, (byte) 0xDA, 0x00, 0x02,
+            (byte) 0xFF, (byte) 0xC0, 0x00, 0x0B, 0x08,
+            0x01, 0x00, 0x02, 0x00, 0x03, 0x01, 0x11, 0x00
+        };
+        Path sosJpeg = texDir.resolve("sos.jpg");
+        Files.write(sosJpeg, jpegSosBeforeSof);
+        assertNull(ModelMetadata.readImageDimensions(sosJpeg));
     }
 
     @Test void previewCameraZoomsAroundCursorPansAndResets() {

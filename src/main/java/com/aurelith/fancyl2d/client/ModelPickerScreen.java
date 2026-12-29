@@ -108,8 +108,6 @@ final class ModelPickerScreen extends Screen {
     private long previewStartedNanos;
     private boolean previewAutoCrop = true;
     private boolean draggingPreview;
-    private double dragStartX;
-    private double dragStartY;
     private double dragDistance;
     private double lastDragX;
     private double lastDragY;
@@ -320,12 +318,12 @@ final class ModelPickerScreen extends Screen {
         rescanModels();
         clampScroll();
         updateButtonStates();
+        disposePreview();
         if (selectedId != null) {
             ensureMetadataRequested(findChoice(selectedId));
             if (!Objects.equals(previousSelected, selectedId)) {
                 camera.reset();
             }
-            disposePreview();
         }
     }
 
@@ -352,7 +350,7 @@ final class ModelPickerScreen extends Screen {
             try {
                 Path jsonPath = choice.builtin()
                     ? ModelSource.extractBuiltinModel(Live2DPaths.builtinModelDir())
-                        .resolve("Dragon_Balanced.model3.json")
+                        .resolve(ModelSource.DEFAULT_FILE)
                     : choice.resolvedFile();
                 if (jsonPath != null) {
                     ModelMetadata meta = ModelMetadata.read(jsonPath, id, choice.builtin());
@@ -371,7 +369,7 @@ final class ModelPickerScreen extends Screen {
     }
 
     private void ensurePreviewInstance(String modelId) {
-        if (Objects.equals(previewModelId, modelId) && previewInstance != null) {
+        if (Objects.equals(previewModelId, modelId)) {
             return;
         }
         disposePreview();
@@ -817,8 +815,8 @@ final class ModelPickerScreen extends Screen {
                     return true;
                 }
                 draggingPreview = true;
-                dragStartX = lastDragX = mx;
-                dragStartY = lastDragY = my;
+                lastDragX = mx;
+                lastDragY = my;
                 dragDistance = 0.0;
                 return true;
             }

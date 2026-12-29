@@ -98,12 +98,16 @@ std::string to_lower_ascii(std::string_view s) {
     return out;
 }
 
-bool is_driver_like_param(std::string_view id) {
-    const std::string lower = to_lower_ascii(id);
-    return lower.find("angle") != std::string::npos ||
-           lower.find("position") != std::string::npos ||
-           lower.find("body") != std::string::npos ||
-           lower.find("head") != std::string::npos;
+bool is_driver_like_param(std::string_view in_id, std::string_view out_id) {
+    const std::string lower_in = to_lower_ascii(in_id);
+    const std::string lower_out = to_lower_ascii(out_id);
+    if (lower_out.find("eye") != std::string::npos) {
+        return lower_in.find("eye") != std::string::npos;
+    }
+    return lower_in.find("angle") != std::string::npos ||
+           lower_in.find("position") != std::string::npos ||
+           lower_in.find("body") != std::string::npos ||
+           lower_in.find("head") != std::string::npos;
 }
 
 // Parse physics3.json to detect output parameters overwritten by physics (e.g. ParamAngleX/Y/Z,
@@ -163,7 +167,7 @@ std::unordered_map<std::string, std::string> build_physics_redirects(const std::
                 float best_score = -1.0f;
                 for (const auto& [in_id, in_weight] : param_inputs) {
                     if (in_id == out_id) continue;
-                    const float score = (is_driver_like_param(in_id) ? 1000.0f : 0.0f) + in_weight;
+                    const float score = (is_driver_like_param(in_id, out_id) ? 1000.0f : 0.0f) + in_weight;
                     if (score > best_score) {
                         best_score = score;
                         best_id = in_id;
@@ -570,8 +574,8 @@ bool FancyL2DModel::LoadFromDisk(
         }
 
         // Cache entrance inertia parameter indices and bundled ArtMeshLegwear mesh.
-        head_roll_ = make_channel(_model, angle_z_id ? angle_z_id : id_mgr->GetId("ParamAngleZ"), 0.75f);
-        head_pitch_ = make_channel(_model, angle_y_id ? angle_y_id : id_mgr->GetId("ParamAngleY"), 0.72f);
+        head_roll_ = make_channel(_model, "ParamAngleZ", 0.75f);
+        head_pitch_ = make_channel(_model, "ParamAngleY", 0.72f);
         arm_l_ = make_channel(_model, "ParamArmSwingL", 0.86f);
         arm_r_ = make_channel(_model, "ParamArmSwingR", 0.86f);
 
