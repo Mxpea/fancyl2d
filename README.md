@@ -10,7 +10,7 @@
 
 为 FancyMenu 添加一个客户端 **Live2D 模型**元素。MC版本：26.1.2 neoforge
 
-本模组采用**零浏览器依赖**的原生架构：**OpenGL 3.3 Core Profile 离屏 FBO + Native C++ 封装库（Cubism Framework `5-r.6`）+ Java 25 FFM (`java.lang.foreign`)**，支持 Windows x64、Linux x86_64 与 macOS Universal（x86_64 + arm64）。
+原生实现Live2D模型渲染：**OpenGL 3.3 Core Profile 离屏 FBO + Native C++ 封装库（Cubism Framework `5-r.6`）+ Java 25 FFM (`java.lang.foreign`)**，支持 Windows x64、Linux x86_64 与 macOS Universal（x86_64 + arm64）。
 
 ## 安装与使用
 
