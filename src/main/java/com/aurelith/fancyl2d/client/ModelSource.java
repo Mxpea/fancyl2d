@@ -6,6 +6,7 @@ import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 
@@ -13,22 +14,23 @@ import java.util.Locale;
 record ModelSource(String fileName, Path directory) {
     static final String DEFAULT_ID = "builtin:aurelith";
     private static final String LEGACY_ID = "builtin:dragon_balanced";
-    static final String DEFAULT_FILE = "Dragon_Balanced.model3.json";
+    static final String DEFAULT_FILE = "Aurelith.model3.json";
     private static final String BUILTIN_ROOT = "/fancyl2d/models/Aurelith/";
     private static final List<String> BUILTIN_ASSETS = List.of(
-        "Dragon_Balanced.model3.json",
-        "Dragon_Balanced.moc3",
-        "Dragon_Balanced.physics3.json",
-        "Dragon_Balanced.cdi3.json",
-        "Dragon_Balanced.angry.exp3.json",
-        "Dragon_Balanced.sad.exp3.json",
-        "Dragon_Balanced.smile.exp3.json",
-        "Dragon_Balanced.surprised.exp3.json",
-        "Dragon_Balanced.blink.motion3.json",
-        "Dragon_Balanced.nod.motion3.json",
-        "Dragon_Balanced.shake.motion3.json",
-        "Dragon_Balanced.tailIdle.motion3.json",
-        "Dragon_Balanced.4096/texture_00.png"
+        "Aurelith.model3.json",
+        "Aurelith.moc3",
+        "Aurelith.physics3.json",
+        "Aurelith.cdi3.json",
+        "Aurelith.angry.exp3.json",
+        "Aurelith.chibi.exp3.json",
+        "Aurelith.sad.exp3.json",
+        "Aurelith.smile.exp3.json",
+        "Aurelith.surprised.exp3.json",
+        "Aurelith.blink.motion3.json",
+        "Aurelith.nod.motion3.json",
+        "Aurelith.shake.motion3.json",
+        "Aurelith.tailIdle.motion3.json",
+        "Aurelith.4096/texture_00.png"
     );
     private static final Object BUILTIN_EXTRACT_LOCK = new Object();
 
@@ -61,7 +63,8 @@ record ModelSource(String fileName, Path directory) {
                     }
                     data = in.readAllBytes();
                 }
-                if (Files.isRegularFile(dest) && Files.size(dest) == data.length) {
+                if (Files.isRegularFile(dest) && Files.size(dest) == data.length
+                    && Arrays.equals(Files.readAllBytes(dest), data)) {
                     continue;
                 }
                 Files.createDirectories(dest.getParent());

@@ -235,7 +235,7 @@ int run_path_guard_tests(const std::filesystem::path& model_dir, const std::stri
 
     CHECK(fl2d::resolve_contained_file(root, model_json, {".model3.json"}, out, err),
           "path_guard should accept valid model3.json: " + err);
-    CHECK(fl2d::resolve_contained_file(root, "Dragon_Balanced.4096\\texture_00.png", {".png"}, out, err),
+    CHECK(fl2d::resolve_contained_file(root, "Aurelith.4096\\texture_00.png", {".png"}, out, err),
           "path_guard should accept relative backslash path: " + err);
     CHECK(!fl2d::resolve_contained_file(root, "../outside.model3.json", {".model3.json"}, out, err),
           "path_guard must reject ../ traversal");
@@ -249,7 +249,7 @@ int run_path_guard_tests(const std::filesystem::path& model_dir, const std::stri
           "path_guard must reject UNC path");
     CHECK(!fl2d::resolve_contained_file(root, "/abs/path.model3.json", {".model3.json"}, out, err),
           "path_guard must reject absolute path");
-    CHECK(!fl2d::resolve_contained_file(root, "Dragon_Balanced.moc3", {".model3.json"}, out, err),
+    CHECK(!fl2d::resolve_contained_file(root, "Aurelith.moc3", {".model3.json"}, out, err),
           "path_guard must reject disallowed extension");
 
     std::cout << "[PASS] path_guard tests\n";

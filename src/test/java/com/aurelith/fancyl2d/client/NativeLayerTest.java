@@ -120,9 +120,10 @@ class NativeLayerTest {
         Path target = temporary.resolve("builtin");
         Path extracted = ModelSource.extractBuiltinModel(target);
         assertEquals(target, extracted);
-        assertTrue(Files.isRegularFile(target.resolve("Dragon_Balanced.model3.json")));
-        assertTrue(Files.isRegularFile(target.resolve("Dragon_Balanced.moc3")));
-        assertTrue(Files.isRegularFile(target.resolve("Dragon_Balanced.4096/texture_00.png")));
+        assertTrue(Files.isRegularFile(target.resolve("Aurelith.model3.json")));
+        assertTrue(Files.isRegularFile(target.resolve("Aurelith.moc3")));
+        assertTrue(Files.isRegularFile(target.resolve("Aurelith.chibi.exp3.json")));
+        assertTrue(Files.isRegularFile(target.resolve("Aurelith.4096/texture_00.png")));
         // Repeat call succeeds idempotently.
         assertEquals(target, ModelSource.extractBuiltinModel(target));
     }
@@ -162,7 +163,7 @@ class NativeLayerTest {
                 AtomicReference<MemorySegment> modelRef = new AtomicReference<>(MemorySegment.NULL);
                 AtomicReference<String> loadErr = new AtomicReference<>("");
                 Thread vt = Thread.ofVirtual().name("ffm-model-loader").start(() -> {
-                    MemorySegment h = api.createModel(modelDir, "Dragon_Balanced.model3.json");
+                    MemorySegment h = api.createModel(modelDir, ModelSource.DEFAULT_FILE);
                     modelRef.set(h);
                     if (h.equals(MemorySegment.NULL)) {
                         loadErr.set(api.lastError());
@@ -179,7 +180,7 @@ class NativeLayerTest {
                 assertTrue(croppedAspect > 0.55f && croppedAspect < 0.78f && croppedAspect < canvasAspect,
                     "croppedAspect=" + croppedAspect);
 
-                Live2DModelMetrics.AspectRatios probed = api.probeAspectRatio(modelDir, "Dragon_Balanced.model3.json");
+                Live2DModelMetrics.AspectRatios probed = api.probeAspectRatio(modelDir, ModelSource.DEFAULT_FILE);
                 assertNotNull(probed, () -> "probeAspectRatio failed: " + api.lastError());
                 assertEquals(canvasAspect, probed.canvas(), 1e-4f);
                 assertEquals(croppedAspect, probed.cropped(), 1e-4f);

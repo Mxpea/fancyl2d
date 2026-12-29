@@ -234,7 +234,7 @@ class Live2DConfigTest {
 
         Path builtinDir = ModelSource.extractBuiltinModel(temporary.resolve("builtin-meta"));
         ModelMetadata builtinMeta = ModelMetadata.read(
-            builtinDir.resolve("Dragon_Balanced.model3.json"), ModelSource.DEFAULT_ID, true);
+            builtinDir.resolve(ModelSource.DEFAULT_FILE), ModelSource.DEFAULT_ID, true);
         assertTrue(builtinMeta.builtin());
         assertEquals(1, builtinMeta.textureCount());
         assertEquals(4096, builtinMeta.maxTextureWidth());
