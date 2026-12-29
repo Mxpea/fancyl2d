@@ -8,9 +8,9 @@
   </a>
 </p>
 
-为 FancyMenu 添加一个客户端 **Live2D 模型**元素。目标：Minecraft 26.1.2 / NeoForge 26.1.2.130 / Java 25。
+为 FancyMenu 添加一个客户端 **Live2D 模型**元素。MC版本：26.1.2 neoforge
 
-本模组采用**零浏览器依赖**的原生架构：**OpenGL 3.3 Core Profile 离屏 FBO + Native C++ 封装库（Cubism Framework `5-r.6`）+ Java 25 FFM (`java.lang.foreign`)**，支持 Windows x64、Linux x86_64 与 macOS Universal（x86_64 + arm64）。编辑器默认显示静态占位，可按元素开启实时预览。
+本模组采用**零浏览器依赖**的原生架构：**OpenGL 3.3 Core Profile 离屏 FBO + Native C++ 封装库（Cubism Framework `5-r.6`）+ Java 25 FFM (`java.lang.foreign`)**，支持 Windows x64、Linux x86_64 与 macOS Universal（x86_64 + arm64）。
 
 ## 安装与使用
 
