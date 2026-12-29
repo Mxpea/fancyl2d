@@ -2,9 +2,11 @@
 
 ![banner](./web/FancyL2D_banner.png)
 
-<a href="https://www.curseforge.com/minecraft/mc-mods/fancylive2d">
-  <img alt="Available on CurseForge" height="56" src="https://cdn.jsdelivr.net/npm/@intergrav/devins-badges@3/assets/cozy/available/curseforge_vector.svg" />
-</a>
+<p align="center">
+  <a href="https://www.curseforge.com/minecraft/mc-mods/fancylive2d">
+    <img alt="Available on CurseForge" height="56" src="https://cdn.jsdelivr.net/npm/@intergrav/devins-badges@3/assets/cozy/available/curseforge_vector.svg" />
+  </a>
+</p>
 
 为 FancyMenu 添加一个客户端 **Live2D 模型**元素。目标：Minecraft 26.1.2 / NeoForge 26.1.2.130 / Java 25。
 
