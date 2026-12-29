@@ -23,6 +23,7 @@ public final class ClientIntegration {
     }
 
     private static void shutdown(GameShuttingDownEvent event) {
+        ModelPickerScreen.closeActivePreview();
         Live2DEditorPreview.clear();
         Live2DSessions.clear();
         NativeRuntime.shutdown();

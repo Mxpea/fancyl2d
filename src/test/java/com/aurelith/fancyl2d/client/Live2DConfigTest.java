@@ -225,4 +225,107 @@ class Live2DConfigTest {
         assertEquals(1.0f, cached.active(false), 1e-4f);
         assertEquals(0.6263f, cached.active(true), 1e-4f);
     }
+
+    @Test void modelMetadataReadsBuiltinAndSyntheticModels() throws IOException {
+        assertEquals("0 B", ModelMetadata.formatBytes(0));
+        assertEquals("512 B", ModelMetadata.formatBytes(512));
+        assertEquals("1.5 KB", ModelMetadata.formatBytes(1536));
+        assertEquals("2.0 MB", ModelMetadata.formatBytes(2L * 1024L * 1024L));
+
+        Path builtinDir = ModelSource.extractBuiltinModel(temporary.resolve("builtin-meta"));
+        ModelMetadata builtinMeta = ModelMetadata.read(
+            builtinDir.resolve("Dragon_Balanced.model3.json"), ModelSource.DEFAULT_ID, true);
+        assertTrue(builtinMeta.builtin());
+        assertEquals(1, builtinMeta.textureCount());
+        assertEquals(4096, builtinMeta.maxTextureWidth());
+        assertEquals(4096, builtinMeta.maxTextureHeight());
+        assertTrue(builtinMeta.motionCount() > 0);
+        assertTrue(builtinMeta.expressionCount() > 0);
+        assertTrue(builtinMeta.hasPhysics());
+        assertTrue(builtinMeta.cubismVersion().startsWith("Cubism "), "version=" + builtinMeta.cubismVersion());
+        assertTrue(builtinMeta.totalBytes() > 100_000L);
+
+        // Synthetic model with Windows backslash paths, minimal MOC3 v5 header, PNG header, and JPEG header.
+        Path synth = Files.createDirectory(temporary.resolve("synth")).toRealPath();
+        Path texDir = Files.createDirectory(synth.resolve("tex"));
+        byte[] mocHeader = new byte[]{'M', 'O', 'C', '3', 5, 0, 0, 0};
+        Files.write(synth.resolve("test.moc3"), mocHeader);
+        byte[] pngHeader = new byte[]{
+            (byte) 0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A,
+            0, 0, 0, 13, 'I', 'H', 'D', 'R',
+            0, 0, 0x08, 0x00, // width = 2048
+            0, 0, 0x04, 0x00  // height = 1024
+        };
+        Files.write(texDir.resolve("a.png"), pngHeader);
+        byte[] jpegHeader = new byte[]{
+            (byte) 0xFF, (byte) 0xD8,
+            (byte) 0xFF, (byte) 0xC0, 0x00, 0x0B, 0x08,
+            0x02, 0x00, // height = 512
+            0x06, 0x00, // width = 1536
+            0x03, 0x01, 0x11, 0x00
+        };
+        Files.write(texDir.resolve("b.jpg"), jpegHeader);
+        Path modelJson = synth.resolve("test.model3.json");
+        Files.writeString(modelJson, """
+            {
+              "Version": 3,
+              "Name": "SynthModel",
+              "FileReferences": {
+                "Moc": "test.moc3",
+                "Textures": ["tex\\\\a.png", "tex\\\\b.jpg"]
+              },
+              "Groups": [
+                {"Target": "Parameter", "Name": "EyeBlink", "Ids": ["ParamEyeLOpen"]},
+                {"Target": "Parameter", "Name": "LipSync", "Ids": ["ParamMouthOpenY"]}
+              ],
+              "HitAreas": [{"Name": "Head", "Id": "HitHead"}]
+            }
+            """);
+
+        ModelMetadata synthMeta = ModelMetadata.read(modelJson, "synth/test.model3.json", false);
+        assertEquals("SynthModel", synthMeta.displayName());
+        assertEquals("Cubism 5.0", synthMeta.cubismVersion());
+        assertEquals(2, synthMeta.textureCount());
+        assertEquals(2048, synthMeta.maxTextureWidth());
+        assertEquals(1024, synthMeta.maxTextureHeight());
+        assertEquals(1, synthMeta.hitAreaCount());
+        assertTrue(synthMeta.hasEyeBlink());
+        assertTrue(synthMeta.hasLipSync());
+        assertFalse(synthMeta.hasPhysics());
+        assertFalse(synthMeta.hasPose());
+    }
+
+    @Test void previewCameraZoomsAroundCursorPansAndResets() {
+        var cam = new PreviewCamera();
+        assertEquals(1.0, cam.zoom(), 1e-6);
+        assertEquals(100, cam.zoomPercent());
+
+        var initial = cam.computeDrawRect(100, 50, 200, 160);
+        assertEquals(new PreviewCamera.DrawRect(100, 50, 200, 160), initial);
+
+        // Zoom in anchored to right side of viewport keeps cursor point fixed.
+        double cursorX = 250.0;
+        double cursorY = 130.0;
+        double beforeRelX = (cursorX - (100 + 100.0) - cam.panX()) / cam.zoom();
+        cam.zoomAt(3.0, cursorX, cursorY, 100, 50, 200, 160);
+        assertTrue(cam.zoom() > 1.5);
+        double afterRelX = (cursorX - (100 + 100.0) - cam.panX()) / cam.zoom();
+        assertEquals(beforeRelX, afterRelX, 1e-6);
+
+        // Extreme zoom clamps to [MIN_ZOOM, MAX_ZOOM].
+        cam.zoomAt(100.0, cursorX, cursorY, 100, 50, 200, 160);
+        assertEquals(PreviewCamera.MAX_ZOOM, cam.zoom(), 1e-6);
+        cam.zoomAt(-200.0, cursorX, cursorY, 100, 50, 200, 160);
+        assertEquals(PreviewCamera.MIN_ZOOM, cam.zoom(), 1e-6);
+
+        // Pan clamps to viewport bounds and reset restores identity.
+        cam.panBy(10_000.0, -10_000.0, 200, 160);
+        assertTrue(cam.panX() > 0.0 && cam.panX() < 200.0);
+        assertTrue(cam.panY() < 0.0 && cam.panY() > -200.0);
+
+        cam.reset();
+        assertEquals(1.0, cam.zoom(), 1e-6);
+        assertEquals(0.0, cam.panX(), 1e-6);
+        assertEquals(0.0, cam.panY(), 1e-6);
+    }
 }

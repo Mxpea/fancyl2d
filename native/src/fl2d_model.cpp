@@ -10,17 +10,21 @@
 #include <Live2DCubismCore.hpp>
 #include <Motion/CubismMotion.hpp>
 #include <Motion/CubismMotionQueueEntry.hpp>
+#include <Utils/CubismJson.hpp>
 
 #define STB_IMAGE_IMPLEMENTATION
 #define STBI_NO_STDIO
 #include <stb_image.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstddef>
 #include <cstring>
 #include <iterator>
 #include <limits>
+#include <unordered_map>
+#include <unordered_set>
 
 namespace fl2d {
 
@@ -65,11 +69,10 @@ bool is_non_empty(const char* s) {
     return s != nullptr && s[0] != '\0';
 }
 
-InertiaChannel make_channel(Csm::CubismModel* model, const char* id, float amount) {
+InertiaChannel make_channel(Csm::CubismModel* model, Csm::CubismIdHandle handle, float amount) {
     InertiaChannel ch;
     ch.amount = amount;
-    if (!model) return ch;
-    const auto handle = Csm::CubismFramework::GetIdManager()->GetId(id);
+    if (!model || !handle) return ch;
     const int32_t idx = model->GetParameterIndex(handle);
     if (idx < 0 || idx >= model->GetParameterCount()) {
         return ch;
@@ -79,6 +82,143 @@ InertiaChannel make_channel(Csm::CubismModel* model, const char* id, float amoun
     ch.max_val = model->GetParameterMaximumValue(static_cast<Csm::csmUint32>(idx));
     ch.default_val = model->GetParameterDefaultValue(static_cast<Csm::csmUint32>(idx));
     return ch;
+}
+
+InertiaChannel make_channel(Csm::CubismModel* model, const char* id, float amount) {
+    if (!model || !id) return {};
+    return make_channel(model, Csm::CubismFramework::GetIdManager()->GetId(id), amount);
+}
+
+std::string to_lower_ascii(std::string_view s) {
+    std::string out;
+    out.reserve(s.size());
+    for (unsigned char c : s) {
+        out.push_back(static_cast<char>(std::tolower(c)));
+    }
+    return out;
+}
+
+bool is_driver_like_param(std::string_view id) {
+    const std::string lower = to_lower_ascii(id);
+    return lower.find("angle") != std::string::npos ||
+           lower.find("position") != std::string::npos ||
+           lower.find("body") != std::string::npos ||
+           lower.find("head") != std::string::npos;
+}
+
+// Parse physics3.json to detect output parameters overwritten by physics (e.g. ParamAngleX/Y/Z,
+// ParamBodyAngleX/Y/Z in 9-axis / VTube Studio rigs) and map them back to their driving input.
+std::unordered_map<std::string, std::string> build_physics_redirects(const std::vector<uint8_t>& physics_bytes) {
+    std::unordered_map<std::string, std::string> redirect;
+    std::unordered_map<std::string, float> redirect_scores;
+    if (physics_bytes.empty()) {
+        return redirect;
+    }
+
+    auto* json = Csm::Utils::CubismJson::Create(
+        reinterpret_cast<const Csm::csmByte*>(physics_bytes.data()),
+        static_cast<Csm::csmSizeInt>(physics_bytes.size()));
+    if (!json) {
+        return redirect;
+    }
+
+    auto& settings = json->GetRoot()["PhysicsSettings"];
+    if (settings.IsArray()) {
+        for (Csm::csmInt32 i = 0; i < settings.GetSize(); ++i) {
+            auto& entry = settings[i];
+            if (!entry.IsMap()) continue;
+
+            auto& inputs = entry["Input"];
+            auto& outputs = entry["Output"];
+            if (!inputs.IsArray() || !outputs.IsArray()) continue;
+
+            std::vector<std::pair<std::string, float>> param_inputs;
+            for (Csm::csmInt32 k = 0; k < inputs.GetSize(); ++k) {
+                auto& in_obj = inputs[k];
+                auto& src = in_obj["Source"];
+                if (!src.IsMap()) continue;
+                const char* target = src["Target"].GetRawString();
+                const char* id = src["Id"].GetRawString();
+                if (!target || std::strcmp(target, "Parameter") != 0 || !is_non_empty(id)) {
+                    continue;
+                }
+                const float weight = in_obj["Weight"].ToFloat(0.0f);
+                param_inputs.emplace_back(id, weight);
+            }
+            if (param_inputs.empty()) continue;
+
+            for (Csm::csmInt32 k = 0; k < outputs.GetSize(); ++k) {
+                auto& out_obj = outputs[k];
+                auto& dst = out_obj["Destination"];
+                if (!dst.IsMap()) continue;
+                const char* target = dst["Target"].GetRawString();
+                const char* out_id = dst["Id"].GetRawString();
+                const float out_weight = out_obj["Weight"].ToFloat(0.0f);
+                if (!target || std::strcmp(target, "Parameter") != 0 || !is_non_empty(out_id) ||
+                    out_weight < 50.0f) {
+                    continue;
+                }
+
+                std::string best_id;
+                float best_score = -1.0f;
+                for (const auto& [in_id, in_weight] : param_inputs) {
+                    if (in_id == out_id) continue;
+                    const float score = (is_driver_like_param(in_id) ? 1000.0f : 0.0f) + in_weight;
+                    if (score > best_score) {
+                        best_score = score;
+                        best_id = in_id;
+                    }
+                }
+                if (!best_id.empty()) {
+                    auto it = redirect_scores.find(out_id);
+                    if (it == redirect_scores.end() || best_score > it->second) {
+                        redirect[out_id] = best_id;
+                        redirect_scores[out_id] = best_score;
+                    }
+                }
+            }
+        }
+    }
+
+    Csm::Utils::CubismJson::Delete(json);
+    return redirect;
+}
+
+Csm::CubismIdHandle resolve_tracking_param(
+    Csm::CubismModel* model,
+    Csm::CubismIdManager* id_mgr,
+    const char* canonical_id,
+    const std::unordered_map<std::string, std::string>& redirect) {
+    if (!model || !id_mgr || !is_non_empty(canonical_id)) {
+        return nullptr;
+    }
+
+    std::string cur = canonical_id;
+    std::unordered_set<std::string> visited;
+    visited.insert(cur);
+    for (int hop = 0; hop < 4; ++hop) {
+        auto it = redirect.find(cur);
+        if (it == redirect.end() || it->second.empty() || !visited.insert(it->second).second) {
+            break;
+        }
+        cur = it->second;
+    }
+
+    const auto redirected_handle = id_mgr->GetId(cur.c_str());
+    if (model->GetParameterIndex(redirected_handle) >= 0) {
+        return redirected_handle;
+    }
+    const auto fallback_handle = id_mgr->GetId(canonical_id);
+    return model->GetParameterIndex(fallback_handle) >= 0 ? fallback_handle : nullptr;
+}
+
+float param_half_range(Csm::CubismModel* model, Csm::CubismIdHandle handle, float fallback) {
+    if (!model || !handle) return fallback;
+    const int32_t idx = model->GetParameterIndex(handle);
+    if (idx < 0 || idx >= model->GetParameterCount()) return fallback;
+    const float half = 0.5f * (model->GetParameterMaximumValue(static_cast<Csm::csmUint32>(idx)) -
+                               model->GetParameterMinimumValue(static_cast<Csm::csmUint32>(idx)));
+    return half > 1e-4f ? half : fallback;
 }
 
 void multiply_4x4(const float a[16], const float b[16], float out[16]) {
@@ -241,17 +381,19 @@ bool FancyL2DModel::LoadFromDisk(
             return false;
         }
 
-        // Physics (optional).
+        // Physics (optional; keep bytes briefly to detect redirected tracking inputs).
+        std::vector<uint8_t> physics_bytes;
         if (const char* physics_name = setting.GetPhysicsFileName(); is_non_empty(physics_name)) {
             std::filesystem::path p;
-            std::vector<uint8_t> bytes;
             std::string sub_err;
             if (resolve_contained_file(root, physics_name, kJsonExts, p, sub_err) &&
-                read_file_bytes(p, kMaxJsonBytes, bytes, sub_err)) {
-                LoadPhysics(reinterpret_cast<const Csm::csmByte*>(bytes.data()),
-                            static_cast<Csm::csmSizeInt>(bytes.size()));
+                read_file_bytes(p, kMaxJsonBytes, physics_bytes, sub_err)) {
+                LoadPhysics(reinterpret_cast<const Csm::csmByte*>(physics_bytes.data()),
+                            static_cast<Csm::csmSizeInt>(physics_bytes.size()));
             }
         }
+        const auto physics_redirects = build_physics_redirects(physics_bytes);
+        std::vector<uint8_t>().swap(physics_bytes);
 
         // Pose (optional).
         if (const char* pose_name = setting.GetPoseFileName(); is_non_empty(pose_name)) {
@@ -361,26 +503,52 @@ bool FancyL2DModel::LoadFromDisk(
             tex_reqs.push_back({static_cast<uint32_t>(i), tex_path});
         }
 
-        // Setup breath (standard 5 parameters).
+        // Setup breath (redirected to physics driving inputs when overwritten by physics3.json).
         auto* id_mgr = Csm::CubismFramework::GetIdManager();
+        const auto angle_x_id = resolve_tracking_param(_model, id_mgr, Csm::DefaultParameterId::ParamAngleX, physics_redirects);
+        const auto angle_y_id = resolve_tracking_param(_model, id_mgr, Csm::DefaultParameterId::ParamAngleY, physics_redirects);
+        const auto angle_z_id = resolve_tracking_param(_model, id_mgr, Csm::DefaultParameterId::ParamAngleZ, physics_redirects);
+        const auto body_x_id = resolve_tracking_param(_model, id_mgr, Csm::DefaultParameterId::ParamBodyAngleX, physics_redirects);
+        const auto body_y_id = resolve_tracking_param(_model, id_mgr, Csm::DefaultParameterId::ParamBodyAngleY, physics_redirects);
+        const auto body_z_id = resolve_tracking_param(_model, id_mgr, Csm::DefaultParameterId::ParamBodyAngleZ, physics_redirects);
+        const auto eye_x_id = resolve_tracking_param(_model, id_mgr, Csm::DefaultParameterId::ParamEyeBallX, physics_redirects);
+        const auto eye_y_id = resolve_tracking_param(_model, id_mgr, Csm::DefaultParameterId::ParamEyeBallY, physics_redirects);
+
         _breath = Csm::CubismBreath::Create();
         Csm::csmVector<Csm::CubismBreath::BreathParameterData> breath_params;
-        breath_params.PushBack(Csm::CubismBreath::BreathParameterData(id_mgr->GetId(Csm::DefaultParameterId::ParamAngleX), 0.0f, 15.0f, 6.5345f, 0.5f));
-        breath_params.PushBack(Csm::CubismBreath::BreathParameterData(id_mgr->GetId(Csm::DefaultParameterId::ParamAngleY), 0.0f, 8.0f, 3.5345f, 0.5f));
-        breath_params.PushBack(Csm::CubismBreath::BreathParameterData(id_mgr->GetId(Csm::DefaultParameterId::ParamAngleZ), 0.0f, 10.0f, 5.5345f, 0.5f));
-        breath_params.PushBack(Csm::CubismBreath::BreathParameterData(id_mgr->GetId(Csm::DefaultParameterId::ParamBodyAngleX), 0.0f, 4.0f, 15.5345f, 0.5f));
-        breath_params.PushBack(Csm::CubismBreath::BreathParameterData(id_mgr->GetId(Csm::DefaultParameterId::ParamBreath), 0.5f, 0.5f, 3.2345f, 0.5f));
+        std::unordered_set<int32_t> breath_used;
+        auto add_breath = [&](Csm::CubismIdHandle handle, float offset, float peak, float period, float weight) {
+            if (!handle) return;
+            const int32_t idx = _model->GetParameterIndex(handle);
+            if (idx < 0 || !breath_used.insert(idx).second) return;
+            breath_params.PushBack(Csm::CubismBreath::BreathParameterData(handle, offset, peak, period, weight));
+        };
+        add_breath(angle_x_id, 0.0f, 0.50f * param_half_range(_model, angle_x_id, 30.0f), 6.5345f, 0.5f);
+        add_breath(angle_y_id, 0.0f, 0.267f * param_half_range(_model, angle_y_id, 30.0f), 3.5345f, 0.5f);
+        add_breath(angle_z_id, 0.0f, 0.333f * param_half_range(_model, angle_z_id, 30.0f), 5.5345f, 0.5f);
+        add_breath(body_x_id, 0.0f, 0.40f * param_half_range(_model, body_x_id, 10.0f), 15.5345f, 0.5f);
+        add_breath(id_mgr->GetId(Csm::DefaultParameterId::ParamBreath), 0.5f, 0.5f, 3.2345f, 0.5f);
         _breath->SetParameters(breath_params);
 
-        // Setup look tracking parameters.
+        // Setup look tracking parameters (redirected + scaled to parameter range).
         _look = Csm::CubismLook::Create();
         Csm::csmVector<Csm::CubismLook::LookParameterData> look_params;
-        look_params.PushBack(Csm::CubismLook::LookParameterData(id_mgr->GetId(Csm::DefaultParameterId::ParamAngleX), 30.0f, 0.0f, 0.0f));
-        look_params.PushBack(Csm::CubismLook::LookParameterData(id_mgr->GetId(Csm::DefaultParameterId::ParamAngleY), 0.0f, 30.0f, 0.0f));
-        look_params.PushBack(Csm::CubismLook::LookParameterData(id_mgr->GetId(Csm::DefaultParameterId::ParamAngleZ), 0.0f, 0.0f, -30.0f));
-        look_params.PushBack(Csm::CubismLook::LookParameterData(id_mgr->GetId(Csm::DefaultParameterId::ParamBodyAngleX), 10.0f, 0.0f, 0.0f));
-        look_params.PushBack(Csm::CubismLook::LookParameterData(id_mgr->GetId(Csm::DefaultParameterId::ParamEyeBallX), 1.0f, 0.0f, 0.0f));
-        look_params.PushBack(Csm::CubismLook::LookParameterData(id_mgr->GetId(Csm::DefaultParameterId::ParamEyeBallY), 0.0f, 1.0f, 0.0f));
+        std::unordered_set<int32_t> look_used;
+        auto add_look = [&](Csm::CubismIdHandle handle, float fx, float fy, float fxy) {
+            if (!handle) return;
+            const int32_t idx = _model->GetParameterIndex(handle);
+            if (idx < 0 || !look_used.insert(idx).second) return;
+            look_params.PushBack(Csm::CubismLook::LookParameterData(handle, fx, fy, fxy));
+        };
+        add_look(angle_x_id, 1.0f * param_half_range(_model, angle_x_id, 30.0f), 0.0f, 0.0f);
+        add_look(angle_y_id, 0.0f, 1.0f * param_half_range(_model, angle_y_id, 30.0f), 0.0f);
+        add_look(angle_z_id, 0.0f, 0.0f, -1.0f * param_half_range(_model, angle_z_id, 30.0f));
+        add_look(body_x_id, 0.90f * param_half_range(_model, body_x_id, 10.0f), 0.0f, 0.0f);
+        add_look(body_y_id, 0.0f, 0.55f * param_half_range(_model, body_y_id, 10.0f), 0.0f);
+        const float body_z_half = param_half_range(_model, body_z_id, 10.0f);
+        add_look(body_z_id, 0.35f * body_z_half, 0.0f, -0.45f * body_z_half);
+        add_look(eye_x_id, 1.0f * param_half_range(_model, eye_x_id, 1.0f), 0.0f, 0.0f);
+        add_look(eye_y_id, 0.0f, 1.0f * param_half_range(_model, eye_y_id, 1.0f), 0.0f);
         _look->SetParameters(look_params);
 
         // Cache custom eye blink parameter indices (prefer model3.json EyeBlink group).
@@ -402,8 +570,8 @@ bool FancyL2DModel::LoadFromDisk(
         }
 
         // Cache entrance inertia parameter indices and bundled ArtMeshLegwear mesh.
-        head_roll_ = make_channel(_model, "ParamAngleZ", 0.75f);
-        head_pitch_ = make_channel(_model, "ParamAngleY", 0.72f);
+        head_roll_ = make_channel(_model, angle_z_id ? angle_z_id : id_mgr->GetId("ParamAngleZ"), 0.75f);
+        head_pitch_ = make_channel(_model, angle_y_id ? angle_y_id : id_mgr->GetId("ParamAngleY"), 0.72f);
         arm_l_ = make_channel(_model, "ParamArmSwingL", 0.86f);
         arm_r_ = make_channel(_model, "ParamArmSwingR", 0.86f);
 

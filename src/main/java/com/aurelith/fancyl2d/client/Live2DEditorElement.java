@@ -32,7 +32,7 @@ final class Live2DEditorElement extends AbstractEditorElement<Live2DEditorElemen
             NativeLive2DInstance.probeAspectRatiosAsync(element.model, null);
         }
         rightClickMenu.addClickableEntry("fancyl2d_choose_model", Component.translatable("fancyl2d.choose_model"),
-                (menu, entry) -> openContextMenuScreen(new ModelPickerScreen(editor, path -> {
+                (menu, entry) -> openContextMenuScreen(new ModelPickerScreen(editor, element.model, path -> {
                     if (!path.equals(element.model)) {
                         var before = createSnapshot();
                         element.model = path;
