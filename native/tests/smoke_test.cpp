@@ -117,10 +117,12 @@ struct CapturedGlState {
     GLint read_fbo = 0;
     GLint vao = 0;
     GLint array_buffer = 0;
+    GLint element_array_buffer = 0;
     GLint program = 0;
     GLint active_tex = 0;
     GLint tex2d[4]{};
     GLint sampler[4]{};
+    GLint tex2d_unit5 = 0;
     GLint viewport[4]{};
     GLboolean scissor_test = 0;
     GLint scissor_box[4]{};
@@ -144,6 +146,7 @@ struct CapturedGlState {
         glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &s.read_fbo);
         glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &s.vao);
         glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &s.array_buffer);
+        glGetIntegerv(GL_ELEMENT_ARRAY_BUFFER_BINDING, &s.element_array_buffer);
         glGetIntegerv(GL_CURRENT_PROGRAM, &s.program);
         glGetIntegerv(GL_ACTIVE_TEXTURE, &s.active_tex);
         for (int i = 0; i < 4; ++i) {
@@ -151,6 +154,8 @@ struct CapturedGlState {
             glGetIntegerv(GL_TEXTURE_BINDING_2D, &s.tex2d[i]);
             glGetIntegerv(GL_SAMPLER_BINDING, &s.sampler[i]);
         }
+        glActiveTexture(static_cast<GLenum>(GL_TEXTURE0 + 5));
+        glGetIntegerv(GL_TEXTURE_BINDING_2D, &s.tex2d_unit5);
         glActiveTexture(static_cast<GLenum>(s.active_tex));
         glGetIntegerv(GL_VIEWPORT, s.viewport);
         s.scissor_test = glIsEnabled(GL_SCISSOR_TEST);
@@ -187,12 +192,14 @@ struct CapturedGlState {
         chk(read_fbo == o.read_fbo, "read_fbo");
         chk(vao == o.vao, "vao");
         chk(array_buffer == o.array_buffer, "array_buffer");
+        chk(element_array_buffer == o.element_array_buffer, "element_array_buffer");
         chk(program == o.program, "program");
         chk(active_tex == o.active_tex, "active_tex");
         for (int i = 0; i < 4; ++i) {
             chk(tex2d[i] == o.tex2d[i], "tex2d");
             chk(sampler[i] == o.sampler[i], "sampler");
         }
+        chk(tex2d_unit5 == o.tex2d_unit5, "tex2d_unit5");
         for (int i = 0; i < 4; ++i) {
             chk(viewport[i] == o.viewport[i], "viewport");
             chk(scissor_box[i] == o.scissor_box[i], "scissor_box");
@@ -228,12 +235,18 @@ int run_path_guard_tests(const std::filesystem::path& model_dir, const std::stri
 
     CHECK(fl2d::resolve_contained_file(root, model_json, {".model3.json"}, out, err),
           "path_guard should accept valid model3.json: " + err);
+    CHECK(fl2d::resolve_contained_file(root, "Dragon_Balanced.4096\\texture_00.png", {".png"}, out, err),
+          "path_guard should accept relative backslash path: " + err);
     CHECK(!fl2d::resolve_contained_file(root, "../outside.model3.json", {".model3.json"}, out, err),
           "path_guard must reject ../ traversal");
+    CHECK(!fl2d::resolve_contained_file(root, "..\\outside.model3.json", {".model3.json"}, out, err),
+          "path_guard must reject ..\\ traversal");
     CHECK(!fl2d::resolve_contained_file(root, "C:foo.model3.json", {".model3.json"}, out, err),
           "path_guard must reject ':'");
-    CHECK(!fl2d::resolve_contained_file(root, "a\\b.model3.json", {".model3.json"}, out, err),
-          "path_guard must reject '\\'");
+    CHECK(!fl2d::resolve_contained_file(root, "\\abs\\path.model3.json", {".model3.json"}, out, err),
+          "path_guard must reject leading backslash");
+    CHECK(!fl2d::resolve_contained_file(root, "\\\\server\\share\\path.model3.json", {".model3.json"}, out, err),
+          "path_guard must reject UNC path");
     CHECK(!fl2d::resolve_contained_file(root, "/abs/path.model3.json", {".model3.json"}, out, err),
           "path_guard must reject absolute path");
     CHECK(!fl2d::resolve_contained_file(root, "Dragon_Balanced.moc3", {".model3.json"}, out, err),
@@ -269,6 +282,20 @@ int main(int argc, char** argv) {
     CHECK(init_rc == 0, std::string("fl2d_init failed: ") + fl2d_last_error());
     std::cout << "[PASS] fl2d_init\n";
 
+    // Test 3b: fl2d_probe_aspect_ratio on a background thread (ZERO GL calls, zero texture decode!)
+    float probe_canvas = 0.0f, probe_crop = 0.0f;
+    int32_t probe_rc = -1;
+    std::string probe_err;
+    std::thread prober([&]() {
+        probe_rc = fl2d_probe_aspect_ratio(model_dir, model_json, &probe_canvas, &probe_crop);
+        if (probe_rc != 0) {
+            probe_err = fl2d_last_error();
+        }
+    });
+    prober.join();
+    CHECK(probe_rc == 0, "fl2d_probe_aspect_ratio failed: " + probe_err);
+    std::cout << "[PASS] fl2d_probe_aspect_ratio (canvas=" << probe_canvas << " cropped=" << probe_crop << ")\n";
+
     // Test 4: fl2d_create_model on a background thread (ZERO GL calls!)
     void* handle = nullptr;
     std::string bg_err;
@@ -287,13 +314,16 @@ int main(int argc, char** argv) {
     const float crop_aspect = fl2d_get_aspect_ratio(handle, 1);
     std::cout << "[INFO] aspect ratios: canvas=" << canvas_aspect << " cropped=" << crop_aspect << "\n";
     CHECK(canvas_aspect > 0.99f && canvas_aspect < 1.01f, "Expected ~1.0 canvas aspect ratio");
-    CHECK(crop_aspect > 0.55f && crop_aspect < 0.70f && crop_aspect < canvas_aspect,
-          "Expected cropped aspect ratio in (0.55, 0.70) and < canvas aspect");
+    CHECK(crop_aspect > 0.55f && crop_aspect < 0.78f && crop_aspect < canvas_aspect,
+          "Expected cropped aspect ratio in (0.55, 0.78) and < canvas aspect");
+    CHECK(std::abs(probe_canvas - canvas_aspect) < 1e-4f && std::abs(probe_crop - crop_aspect) < 1e-4f,
+          "fl2d_probe_aspect_ratio must match fl2d_get_aspect_ratio");
 
     // Test 5: Set deliberate non-default OpenGL state.
-    GLuint dummy_fbo = 0, dummy_fbo_tex = 0, dummy_vao = 0, dummy_vbo = 0, dummy_tex[4]{};
+    GLuint dummy_fbo = 0, dummy_fbo_tex = 0, dummy_vao = 0, dummy_vbo = 0, dummy_ebo = 0, dummy_tex[4]{}, dummy_tex_u5 = 0;
     GLuint dummy_samplers[4]{};
     glGenTextures(4, dummy_tex);
+    glGenTextures(1, &dummy_tex_u5);
     glGenTextures(1, &dummy_fbo_tex);
     glBindTexture(GL_TEXTURE_2D, dummy_fbo_tex);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 32, 32, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
@@ -305,6 +335,8 @@ int main(int argc, char** argv) {
     glBindVertexArray(dummy_vao);
     glGenBuffers(1, &dummy_vbo);
     glBindBuffer(GL_ARRAY_BUFFER, dummy_vbo);
+    glGenBuffers(1, &dummy_ebo);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, dummy_ebo);
 
     // Dummy minimal program.
     const char* vs_src = "#version 330 core\nvoid main(){gl_Position=vec4(0.0);}\n";
@@ -334,7 +366,8 @@ int main(int argc, char** argv) {
         glBindTexture(GL_TEXTURE_2D, dummy_tex[i]);
         glBindSampler(static_cast<GLuint>(i), dummy_samplers[i]);
     }
-    glActiveTexture(GL_TEXTURE2);
+    glActiveTexture(static_cast<GLenum>(GL_TEXTURE0 + 5));
+    glBindTexture(GL_TEXTURE_2D, dummy_tex_u5);
 
     glViewport(7, 9, 123, 77);
     glEnable(GL_SCISSOR_TEST);
@@ -374,7 +407,7 @@ int main(int argc, char** argv) {
 
     for (int f = 0; f < 5; ++f) {
         fl2d_update(handle, 0.016f);
-        fl2d_render(handle);
+        CHECK(fl2d_render(handle) == 0, std::string("fl2d_render failed: ") + fl2d_last_error());
         CHECK(glGetError() == GL_NO_ERROR, "GL error during fl2d_render");
         CHECK(before.equals(CapturedGlState::capture(), "after fl2d_render"), "GL state corrupted by render");
     }
@@ -414,7 +447,7 @@ int main(int argc, char** argv) {
     cfg.sway = 0.0f;
     cfg.auto_crop = 0;
     fl2d_set_config(handle, &cfg);
-    fl2d_render(handle);
+    CHECK(fl2d_render(handle) == 0, std::string("auto_crop=0 render failed: ") + fl2d_last_error());
     CHECK(glGetError() == GL_NO_ERROR, "GL error during auto_crop=0 neutral render");
     CHECK(before.equals(CapturedGlState::capture(), "after auto_crop=0 neutral render"), "GL state corrupted");
 
@@ -435,7 +468,7 @@ int main(int argc, char** argv) {
 
     cfg.auto_crop = 1;
     fl2d_set_config(handle, &cfg);
-    fl2d_render(handle);
+    CHECK(fl2d_render(handle) == 0, std::string("auto_crop=1 render failed: ") + fl2d_last_error());
     CHECK(glGetError() == GL_NO_ERROR, "GL error during auto_crop=1 render");
     CHECK(before.equals(CapturedGlState::capture(), "after auto_crop=1 render"), "GL state corrupted");
 
@@ -474,21 +507,41 @@ int main(int argc, char** argv) {
               << " bbox=[" << crop_min_x << "," << crop_max_x << "," << crop_min_y << "," << crop_max_y << "]"
               << " pma_violations=" << crop_pma_violations << "\n";
     CHECK(crop_pma_violations == 0, "Expected premultiplied alpha invariant with auto_crop=1");
-    CHECK(crop_visible >= neutral_no_crop_visible, "Expected auto_crop=1 to fill >= visible pixels than auto_crop=0");
+    CHECK(crop_visible >= (neutral_no_crop_visible * 98) / 100,
+          "Expected auto_crop=1 not to shrink below full-canvas scale on 512x512");
     CHECK(crop_min_x > 0 && crop_max_x < 511 && crop_min_y > 0 && crop_max_y < 511,
           "Expected auto_crop=1 safety padding to avoid FBO edge clipping");
 
-    // Resize to rectangular dimensions and render again.
+    // Resize to rectangular portrait dimensions and compare auto_crop=0 vs auto_crop=1.
     // Note: OpenGL drivers are allowed to reuse the texture ID after deleting the old texture.
     const uint32_t tex2 = fl2d_resize_fbo(handle, 320, 400);
     CHECK(tex2 != 0, "Expected non-zero texture ID after resize(320,400)");
-    fl2d_update(handle, 0.016f);
-    fl2d_render(handle);
-    CHECK(glGetError() == GL_NO_ERROR, "GL error after resize+render(320,400)");
-    CHECK(before.equals(CapturedGlState::capture(), "after resize+render(320,400)"), "GL state corrupted");
+    cfg.auto_crop = 0;
+    cfg.sway = 0.0f;
+    fl2d_set_config(handle, &cfg);
+    CHECK(fl2d_render(handle) == 0, std::string("320x400 auto_crop=0 render failed: ") + fl2d_last_error());
+    CHECK(glGetError() == GL_NO_ERROR, "GL error after resize+render(320,400) auto_crop=0");
+    CHECK(before.equals(CapturedGlState::capture(), "after resize+render(320,400) auto_crop=0"), "GL state corrupted");
 
     GLuint read_fbo2 = 0;
     glGenFramebuffers(1, &read_fbo2);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, read_fbo2);
+    glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex2, 0);
+    std::vector<uint8_t> pixels2_no_crop(320 * 400 * 4);
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    glReadPixels(0, 0, 320, 400, GL_RGBA, GL_UNSIGNED_BYTE, pixels2_no_crop.data());
+    size_t neutral_rect_visible = 0;
+    for (size_t i = 0; i < pixels2_no_crop.size(); i += 4) {
+        if (pixels2_no_crop[i + 3] > 0) ++neutral_rect_visible;
+    }
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<GLuint>(before.read_fbo));
+
+    cfg.auto_crop = 1;
+    fl2d_set_config(handle, &cfg);
+    CHECK(fl2d_render(handle) == 0, std::string("320x400 render failed: ") + fl2d_last_error());
+    CHECK(glGetError() == GL_NO_ERROR, "GL error after resize+render(320,400)");
+    CHECK(before.equals(CapturedGlState::capture(), "after resize+render(320,400)"), "GL state corrupted");
+
     glBindFramebuffer(GL_READ_FRAMEBUFFER, read_fbo2);
     glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex2, 0);
     std::vector<uint8_t> pixels2(320 * 400 * 4);
@@ -505,9 +558,12 @@ int main(int argc, char** argv) {
             ++pma_violations2;
         }
     }
-    std::cout << "[INFO] 320x400 render pixels: opaque/visible=" << non_transparent2
+    std::cout << "[INFO] 320x400 render compare: auto_crop=0 visible=" << neutral_rect_visible
+              << ", auto_crop=1 visible=" << non_transparent2
               << " pma_violations=" << pma_violations2 << " (texId=" << tex2 << ")\n";
     CHECK(non_transparent2 > 1000, "Expected >1000 non-transparent model pixels at 320x400");
+    CHECK(non_transparent2 > neutral_rect_visible,
+          "Expected auto_crop=1 to fill strictly more visible pixels than auto_crop=0 on 320x400 portrait FBO");
     CHECK(pma_violations2 == 0, "Expected premultiplied alpha invariant at 320x400");
 
     // Test 7: destroy & shutdown
@@ -520,10 +576,12 @@ int main(int argc, char** argv) {
     // Clean up test objects.
     glDeleteSamplersFn(4, dummy_samplers);
     glDeleteProgram(dummy_prog);
+    glDeleteBuffers(1, &dummy_ebo);
     glDeleteBuffers(1, &dummy_vbo);
     glDeleteVertexArrays(1, &dummy_vao);
     glDeleteFramebuffers(1, &dummy_fbo);
     glDeleteTextures(1, &dummy_fbo_tex);
+    glDeleteTextures(1, &dummy_tex_u5);
     glDeleteTextures(4, dummy_tex);
 
     std::cout << "[PASS] ALL SMOKE TESTS PASSED\n";

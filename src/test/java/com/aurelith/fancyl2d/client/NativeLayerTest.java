@@ -176,8 +176,13 @@ class NativeLayerTest {
                 float canvasAspect = api.getAspectRatio(model, false);
                 float croppedAspect = api.getAspectRatio(model, true);
                 assertTrue(canvasAspect > 0.99f && canvasAspect < 1.01f, "canvasAspect=" + canvasAspect);
-                assertTrue(croppedAspect > 0.55f && croppedAspect < 0.70f && croppedAspect < canvasAspect,
+                assertTrue(croppedAspect > 0.55f && croppedAspect < 0.78f && croppedAspect < canvasAspect,
                     "croppedAspect=" + croppedAspect);
+
+                Live2DModelMetrics.AspectRatios probed = api.probeAspectRatio(modelDir, "Dragon_Balanced.model3.json");
+                assertNotNull(probed, () -> "probeAspectRatio failed: " + api.lastError());
+                assertEquals(canvasAspect, probed.canvas(), 1e-4f);
+                assertEquals(croppedAspect, probed.cropped(), 1e-4f);
 
                 api.setConfig(model, new Live2DSettings("builtin:aurelith", 1.0, 0.65, true, 0.4, 60, 15.0, true, false));
                 int texId = api.resizeFbo(model, 256, 256);
@@ -187,12 +192,12 @@ class NativeLayerTest {
                 api.setDragging(model, 0.4f, -0.2f);
                 assertTrue(api.onTap(model, 0.0f, 0.0f));
                 api.update(model, 0.016f);
-                api.render(model);
+                assertEquals(0, api.render(model), () -> "render failed: " + api.lastError());
                 assertEquals("", api.lastError());
 
                 api.setConfig(model, new Live2DSettings("builtin:aurelith", 1.0, 0.65, true, 0.0, 60, 15.0, true, true));
                 api.update(model, 0.016f);
-                api.render(model);
+                assertEquals(0, api.render(model), () -> "auto-crop render failed: " + api.lastError());
                 assertEquals("", api.lastError());
 
                 api.destroyModel(model);

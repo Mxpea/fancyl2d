@@ -6,9 +6,19 @@ import java.nio.file.Path;
 
 final class ContainedFile {
     static Path resolve(Path root, String relative) throws IOException {
-        // Reject Windows drive paths, alternate data streams and mixed URL/file separators.
-        if (relative.isBlank() || relative.indexOf(':') >= 0 || relative.indexOf('\\') >= 0) throw new IOException("Invalid relative path");
-        Path path = Path.of(relative);
+        if (relative == null || relative.isBlank()) throw new IOException("Invalid relative path");
+        // Reject Windows drive paths, alternate data streams, root-relative/UNC prefixes, and control chars.
+        if (relative.indexOf(':') >= 0 || relative.startsWith("/") || relative.startsWith("\\")) {
+            throw new IOException("Invalid relative path");
+        }
+        for (int i = 0; i < relative.length(); i++) {
+            if (relative.charAt(i) < 0x20) throw new IOException("Invalid relative path");
+        }
+        String normalized = relative.replace('\\', '/');
+        for (String segment : normalized.split("/", -1)) {
+            if ("..".equals(segment)) throw new IOException("Parent traversal not allowed");
+        }
+        Path path = Path.of(normalized);
         if (path.isAbsolute() || path.getRoot() != null) throw new IOException("Absolute path");
         Path resolved = root.resolve(path).normalize();
         if (!resolved.startsWith(root)) throw new IOException("Outside resource directory");

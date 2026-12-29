@@ -15,6 +15,7 @@ GlStateGuard::GlStateGuard() {
     glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &read_fbo_);
     glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &vao_);
     glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &array_buffer_);
+    glGetIntegerv(GL_ELEMENT_ARRAY_BUFFER_BINDING, &element_array_buffer_);
     glGetIntegerv(GL_CURRENT_PROGRAM, &program_);
     glGetIntegerv(GL_ACTIVE_TEXTURE, &active_texture_);
 
@@ -26,7 +27,9 @@ GlStateGuard::GlStateGuard() {
         // override our texture filtering/wrapping parameters.
         glBindSampler(static_cast<GLuint>(i), 0);
     }
-    glActiveTexture(static_cast<GLenum>(active_texture_));
+    // Always leave texture unit 0 active during native calls so code that binds
+    // textures directly never mutates unprotected host slots (>= GL_TEXTURE4).
+    glActiveTexture(GL_TEXTURE0);
 
     glGetIntegerv(GL_VIEWPORT, viewport_);
     scissor_test_ = glIsEnabled(GL_SCISSOR_TEST);
@@ -65,6 +68,11 @@ GlStateGuard::~GlStateGuard() {
     glActiveTexture(static_cast<GLenum>(active_texture_));
 
     glBindVertexArray(static_cast<GLuint>(vao_));
+    GLint current_ebo = 0;
+    glGetIntegerv(GL_ELEMENT_ARRAY_BUFFER_BINDING, &current_ebo);
+    if (current_ebo != element_array_buffer_) {
+        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, static_cast<GLuint>(element_array_buffer_));
+    }
     glBindBuffer(GL_ARRAY_BUFFER, static_cast<GLuint>(array_buffer_));
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, static_cast<GLuint>(draw_fbo_));
     glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<GLuint>(read_fbo_));

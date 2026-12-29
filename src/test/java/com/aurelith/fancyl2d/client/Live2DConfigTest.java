@@ -37,7 +37,17 @@ class Live2DConfigTest {
         Path model = Files.createFile(nested.resolve("Blue Dragon.model3.json"));
         Path outside = Files.createFile(temporary.resolve("outside.json"));
         assertEquals(model.toRealPath(), ContainedFile.resolve(root, "Dragon/Blue Dragon.model3.json"));
-        for (String invalid : new String[]{"../outside.json", outside.toString(), "C:outside.json", "Dragon\\Blue Dragon.model3.json", "Dragon", "missing.json"}) {
+        assertEquals(model.toRealPath(), ContainedFile.resolve(root, "Dragon\\Blue Dragon.model3.json"));
+        for (String invalid : new String[]{
+            "../outside.json",
+            "Dragon\\..\\..\\outside.json",
+            outside.toString(),
+            "C:outside.json",
+            "\\Dragon\\Blue Dragon.model3.json",
+            "\\\\server\\share\\outside.json",
+            "Dragon",
+            "missing.json"
+        }) {
             assertThrows(IOException.class, () -> ContainedFile.resolve(root, invalid), invalid);
         }
     }
@@ -124,26 +134,68 @@ class Live2DConfigTest {
     }
 
     @Test void dialoguePlacementClampsToScreenBounds() {
-        var centered = Live2DDialogue.placeBubble(200, 100, 120, 100, 30, 640, 360);
+        var centered = Live2DDialogue.placeBubble(200, 100, 120, 160, 100, 30, 640, 360);
         assertEquals(210, centered.x());
         assertEquals(100 - 30 - Live2DDialogue.ANCHOR_GAP, centered.y());
         assertEquals(260, centered.tailX());
+        assertEquals(Live2DDialogue.TailPosition.BOTTOM, centered.tail());
         assertTrue(centered.showTail());
 
-        var leftEdge = Live2DDialogue.placeBubble(0, 120, 40, 120, 30, 640, 360);
+        var leftEdge = Live2DDialogue.placeBubble(0, 120, 40, 160, 120, 30, 640, 360);
         assertEquals(Live2DDialogue.SCREEN_MARGIN, leftEdge.x());
-        assertTrue(leftEdge.showTail());
+        assertEquals(Live2DDialogue.TailPosition.BOTTOM, leftEdge.tail());
 
-        var rightEdge = Live2DDialogue.placeBubble(600, 120, 40, 120, 30, 640, 360);
+        var rightEdge = Live2DDialogue.placeBubble(600, 120, 40, 160, 120, 30, 640, 360);
         assertEquals(640 - 120 - Live2DDialogue.SCREEN_MARGIN, rightEdge.x());
-        assertTrue(rightEdge.showTail());
+        assertEquals(Live2DDialogue.TailPosition.BOTTOM, rightEdge.tail());
 
-        var topEdge = Live2DDialogue.placeBubble(200, 5, 100, 120, 30, 640, 360);
-        assertEquals(Live2DDialogue.SCREEN_MARGIN, topEdge.y());
-        assertFalse(topEdge.showTail());
+        // Insufficient space above -> falls back below the model with upward tail.
+        var topFallbackBelow = Live2DDialogue.placeBubble(200, 5, 100, 120, 120, 30, 640, 360);
+        assertEquals(5 + 120 + Live2DDialogue.ANCHOR_GAP, topFallbackBelow.y());
+        assertEquals(Live2DDialogue.TailPosition.TOP, topFallbackBelow.tail());
+        assertFalse(topFallbackBelow.showTail());
 
-        var bottomEdge = Live2DDialogue.placeBubble(200, 400, 100, 120, 30, 640, 360);
+        // Insufficient space above AND below -> falls back to the wider horizontal side.
+        var sideFallback = Live2DDialogue.placeBubble(20, 5, 100, 200, 120, 60, 640, 220);
+        assertEquals(20 + 100 + Live2DDialogue.ANCHOR_GAP, sideFallback.x());
+        assertEquals(Live2DDialogue.TailPosition.NONE, sideFallback.tail());
+
+        // Insufficient space anywhere -> clamps inside viewport without tail.
+        var clamped = Live2DDialogue.placeBubble(0, 0, 200, 200, 180, 120, 220, 200);
+        assertTrue(clamped.x() >= Live2DDialogue.SCREEN_MARGIN);
+        assertTrue(clamped.y() >= Live2DDialogue.SCREEN_MARGIN);
+        assertEquals(Live2DDialogue.TailPosition.NONE, clamped.tail());
+
+        var bottomEdge = Live2DDialogue.placeBubble(200, 400, 100, 160, 120, 30, 640, 360);
         assertEquals(360 - 30 - Live2DDialogue.SCREEN_MARGIN, bottomEdge.y());
+    }
+
+    @Test void dialogueMaxLinesAndPlaceholderThrottleCache() {
+        assertEquals(1, Live2DDialogue.maxBubbleLines(20, 9));
+        assertEquals(1, Live2DDialogue.maxBubbleLines(31, 9));
+        int guiScale4Lines = Live2DDialogue.maxBubbleLines(180, 9);
+        assertTrue(guiScale4Lines >= 10 && guiScale4Lines <= 16, "lines=" + guiScale4Lines);
+
+        var state = new Live2DDialogue.State();
+        long start = 10_000_000_000L;
+        int[] calls = {0};
+        state.trigger(List.of("Hello %player%"), DialoguePlaybackMode.SEQUENTIAL, 5.0, start, new Random(1L));
+
+        assertEquals("Hello #1", state.resolveActiveText(start, s -> "Hello #" + (++calls[0])));
+        assertEquals(1, calls[0]);
+        // Within throttle window -> cached result reused.
+        assertEquals("Hello #1", state.resolveActiveText(start + 50_000_000L, s -> "Hello #" + (++calls[0])));
+        assertEquals(1, calls[0]);
+        // Past throttle window -> refreshed.
+        assertEquals("Hello #2", state.resolveActiveText(
+            start + Live2DDialogue.PLACEHOLDER_REFRESH_INTERVAL_NANOS, s -> "Hello #" + (++calls[0])));
+        assertEquals(2, calls[0]);
+        // New trigger invalidates cache immediately.
+        state.trigger(List.of("Next %player%"), DialoguePlaybackMode.SEQUENTIAL, 5.0,
+            start + Live2DDialogue.PLACEHOLDER_REFRESH_INTERVAL_NANOS + 1_000L, new Random(1L));
+        assertEquals("Hello #3", state.resolveActiveText(
+            start + Live2DDialogue.PLACEHOLDER_REFRESH_INTERVAL_NANOS + 1_000L, s -> "Hello #" + (++calls[0])));
+        assertEquals(3, calls[0]);
     }
 
     @Test void fitBoundsTightensFrameAndPreservesCenter() {

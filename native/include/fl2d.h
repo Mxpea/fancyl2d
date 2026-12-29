@@ -46,6 +46,17 @@ FL2D_API int32_t fl2d_init(void* gl_get_proc_address, const char* core_lib_path)
 FL2D_API void* fl2d_create_model(const char* model_dir, const char* model_json_name);
 
 /**
+ * Probe a model's canvas and cropped aspect ratios without decoding textures.
+ * Performs ZERO OpenGL calls; safe to invoke on a background thread.
+ * Returns 0 on success, non-zero on error (check fl2d_last_error()).
+ */
+FL2D_API int32_t fl2d_probe_aspect_ratio(
+    const char* model_dir,
+    const char* model_json_name,
+    float* out_canvas_aspect,
+    float* out_cropped_aspect);
+
+/**
  * Update runtime configuration for a model instance.
  */
 FL2D_API void fl2d_set_config(void* handle, const Fl2dConfig* config);
@@ -93,9 +104,12 @@ FL2D_API int32_t fl2d_on_tap(void* handle, float x, float y);
 /**
  * Render the model (including clipping masks and blend offscreens) into its
  * offscreen FBO. Saves and restores all modified OpenGL state.
+ * Performs progressive texture upload on the first frame(s).
  * Must be called on the render thread.
+ * Returns 0 on success, 1 if progressive texture upload is still pending,
+ * or negative on error (check fl2d_last_error()).
  */
-FL2D_API void fl2d_render(void* handle);
+FL2D_API int32_t fl2d_render(void* handle);
 
 /**
  * Destroy a model instance and release its GL and CPU resources.

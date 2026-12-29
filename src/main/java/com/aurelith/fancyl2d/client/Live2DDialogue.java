@@ -3,6 +3,7 @@ package com.aurelith.fancyl2d.client;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.function.UnaryOperator;
 import java.util.random.RandomGenerator;
 
 /** Pure dialogue parsing, selection, timing, and speech-bubble layout helpers. */
@@ -12,6 +13,7 @@ final class Live2DDialogue {
     static final double MAX_DURATION_SEC = 30.0;
     static final double FADE_IN_SEC = 0.18;
     static final double FADE_OUT_SEC = 0.35;
+    static final long PLACEHOLDER_REFRESH_INTERVAL_NANOS = 150_000_000L; // ~6.7 Hz
 
     static final int MAX_TEXT_WIDTH = 180;
     static final int PADDING_X = 7;
@@ -20,11 +22,20 @@ final class Live2DDialogue {
     static final int ANCHOR_GAP = 8;
     static final int SCREEN_MARGIN = 6;
 
-    record Placement(int x, int y, int tailX, boolean showTail) {}
+    enum TailPosition { NONE, BOTTOM, TOP }
+
+    record Placement(int x, int y, int tailX, TailPosition tail) {
+        boolean showTail() {
+            return tail == TailPosition.BOTTOM;
+        }
+    }
 
     static final class State {
         private int lastIndex = -1;
         private String activeText;
+        private String cachedResolvedText;
+        private long lastResolvedAtNanos;
+        private boolean hasResolvedCache;
         private long shownAtNanos;
         private double durationSec = DEFAULT_DURATION_SEC;
 
@@ -34,6 +45,7 @@ final class Live2DDialogue {
 
         String trigger(List<String> lines, DialoguePlaybackMode mode, double durationSec,
                        long nowNanos, RandomGenerator rng) {
+            invalidateResolvedCache();
             if (lines == null || lines.isEmpty()) {
                 activeText = null;
                 return null;
@@ -63,23 +75,43 @@ final class Live2DDialogue {
 
         void clearActiveBubble() {
             activeText = null;
+            invalidateResolvedCache();
+        }
+
+        private void invalidateResolvedCache() {
+            cachedResolvedText = null;
+            hasResolvedCache = false;
+            lastResolvedAtNanos = 0L;
         }
 
         String activeText(long nowNanos) {
             if (activeText == null) return null;
             double elapsedSec = (nowNanos - shownAtNanos) / 1_000_000_000.0;
             if (elapsedSec >= durationSec) {
-                activeText = null;
+                clearActiveBubble();
                 return null;
             }
             return activeText;
+        }
+
+        String resolveActiveText(long nowNanos, UnaryOperator<String> resolver) {
+            String raw = activeText(nowNanos);
+            if (raw == null || raw.isEmpty()) return null;
+            if (hasResolvedCache && nowNanos - lastResolvedAtNanos < PLACEHOLDER_REFRESH_INTERVAL_NANOS) {
+                return cachedResolvedText;
+            }
+            String resolved = resolver.apply(raw);
+            cachedResolvedText = resolved;
+            lastResolvedAtNanos = nowNanos;
+            hasResolvedCache = true;
+            return resolved;
         }
 
         float activeAlpha(long nowNanos) {
             if (activeText == null) return 0.0f;
             double elapsedSec = (nowNanos - shownAtNanos) / 1_000_000_000.0;
             if (elapsedSec >= durationSec) {
-                activeText = null;
+                clearActiveBubble();
                 return 0.0f;
             }
             return alpha(elapsedSec, durationSec);
@@ -129,21 +161,61 @@ final class Live2DDialogue {
         return (float) (t * t * (3.0 - 2.0 * t));
     }
 
-    static Placement placeBubble(int modelX, int modelY, int modelWidth,
+    static int maxBubbleLines(int screenHeight, int lineHeight) {
+        int safeLineHeight = Math.max(1, lineHeight);
+        int available = screenHeight - 2 * SCREEN_MARGIN - 2 * PADDING_Y;
+        if (available <= safeLineHeight) {
+            return 1;
+        }
+        return 1 + (available - safeLineHeight) / (safeLineHeight + LINE_GAP);
+    }
+
+    static Placement placeBubble(int modelX, int modelY, int modelWidth, int modelHeight,
                                  int bubbleWidth, int bubbleHeight,
                                  int screenWidth, int screenHeight) {
         int anchorCenterX = modelX + modelWidth / 2;
-        int rawX = anchorCenterX - bubbleWidth / 2;
-        int rawY = modelY - bubbleHeight - ANCHOR_GAP;
         int maxX = Math.max(SCREEN_MARGIN, screenWidth - bubbleWidth - SCREEN_MARGIN);
         int maxY = Math.max(SCREEN_MARGIN, screenHeight - bubbleHeight - SCREEN_MARGIN);
-        int x = Math.clamp(rawX, SCREEN_MARGIN, maxX);
-        int y = Math.clamp(rawY, SCREEN_MARGIN, maxY);
-        boolean showTail = (y + bubbleHeight + 3 <= modelY + 4);
-        int minTailX = x + 6;
-        int maxTailX = Math.max(minTailX, x + bubbleWidth - 6);
-        int tailX = Math.clamp(anchorCenterX, minTailX, maxTailX);
-        return new Placement(x, y, tailX, showTail);
+        int centeredX = Math.clamp(anchorCenterX - bubbleWidth / 2, SCREEN_MARGIN, maxX);
+
+        // 1. Prefer above the model.
+        int aboveY = modelY - bubbleHeight - ANCHOR_GAP;
+        if (aboveY >= SCREEN_MARGIN) {
+            int y = Math.clamp(aboveY, SCREEN_MARGIN, maxY);
+            int tailX = clampTailX(anchorCenterX, centeredX, bubbleWidth);
+            return new Placement(centeredX, y, tailX, TailPosition.BOTTOM);
+        }
+
+        // 2. Fall back below the model if top space is insufficient.
+        int belowY = modelY + Math.max(0, modelHeight) + ANCHOR_GAP;
+        if (belowY + bubbleHeight <= screenHeight - SCREEN_MARGIN) {
+            int y = Math.clamp(belowY, SCREEN_MARGIN, maxY);
+            int tailX = clampTailX(anchorCenterX, centeredX, bubbleWidth);
+            return new Placement(centeredX, y, tailX, TailPosition.TOP);
+        }
+
+        // 3. Fall back to the wider horizontal side beside the model to avoid covering the face.
+        int rightX = modelX + Math.max(0, modelWidth) + ANCHOR_GAP;
+        int leftX = modelX - bubbleWidth - ANCHOR_GAP;
+        boolean fitsRight = rightX + bubbleWidth <= screenWidth - SCREEN_MARGIN;
+        boolean fitsLeft = leftX >= SCREEN_MARGIN;
+        if (fitsRight || fitsLeft) {
+            int sideY = Math.clamp(modelY + Math.min(Math.max(0, modelHeight) / 4, 24), SCREEN_MARGIN, maxY);
+            int rightSpace = screenWidth - (modelX + Math.max(0, modelWidth));
+            int leftSpace = modelX;
+            int sideX = (fitsRight && (!fitsLeft || rightSpace >= leftSpace)) ? rightX : leftX;
+            return new Placement(Math.clamp(sideX, SCREEN_MARGIN, maxX), sideY, anchorCenterX, TailPosition.NONE);
+        }
+
+        // 4. Last resort: clamp inside the viewport without a pointer tail.
+        int clampedY = Math.clamp(aboveY, SCREEN_MARGIN, maxY);
+        return new Placement(centeredX, clampedY, clampTailX(anchorCenterX, centeredX, bubbleWidth), TailPosition.NONE);
+    }
+
+    private static int clampTailX(int anchorCenterX, int bubbleX, int bubbleWidth) {
+        int minTailX = bubbleX + 6;
+        int maxTailX = Math.max(minTailX, bubbleX + bubbleWidth - 6);
+        return Math.clamp(anchorCenterX, minTailX, maxTailX);
     }
 
     private Live2DDialogue() {}

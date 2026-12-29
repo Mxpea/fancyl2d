@@ -106,9 +106,9 @@ bool resolve_contained_file(
         return false;
     }
 
-    // Reject control chars, drive/ADS colons, backslashes, and leading slash.
-    if (relative.front() == '/' || relative.find(':') != std::string_view::npos ||
-        relative.find('\\') != std::string_view::npos) {
+    // Reject control chars, drive/ADS colons, leading slash, and leading backslash (root-relative or UNC).
+    if (relative.front() == '/' || relative.front() == '\\' ||
+        relative.find(':') != std::string_view::npos) {
         err = "Invalid relative path: disallowed character or absolute prefix";
         return false;
     }
@@ -119,28 +119,32 @@ bool resolve_contained_file(
         }
     }
 
-    // Reject "." and ".." path segments explicitly.
+    // Normalize Windows relative backslash separators to forward slashes before checks.
+    std::string normalized(relative);
+    std::replace(normalized.begin(), normalized.end(), '\\', '/');
+
+    // Reject ".." path segments explicitly.
     size_t start = 0;
-    while (start <= relative.size()) {
-        const size_t slash = relative.find('/', start);
-        const size_t end = (slash == std::string_view::npos) ? relative.size() : slash;
-        const std::string_view seg = relative.substr(start, end - start);
+    while (start <= normalized.size()) {
+        const size_t slash = normalized.find('/', start);
+        const size_t end = (slash == std::string::npos) ? normalized.size() : slash;
+        const std::string_view seg(normalized.data() + start, end - start);
         if (seg == "..") {
             err = "Invalid relative path: parent traversal";
             return false;
         }
-        if (slash == std::string_view::npos) {
+        if (slash == std::string::npos) {
             break;
         }
         start = slash + 1;
     }
 
-    if (!allowed_exts.empty() && !has_allowed_extension(relative, allowed_exts)) {
+    if (!allowed_exts.empty() && !has_allowed_extension(normalized, allowed_exts)) {
         err = "Disallowed file extension";
         return false;
     }
 
-    const std::filesystem::path rel_path = path_from_utf8(relative);
+    const std::filesystem::path rel_path = path_from_utf8(normalized);
     if (rel_path.empty() || rel_path.is_absolute() || rel_path.has_root_name() || rel_path.has_root_directory()) {
         err = "Invalid relative path: absolute or malformed UTF-8";
         return false;
@@ -155,7 +159,7 @@ bool resolve_contained_file(
 
     const std::filesystem::path real = std::filesystem::canonical(combined, ec);
     if (ec) {
-        err = "File not found or inaccessible: " + std::string(relative);
+        err = "File not found or inaccessible: " + normalized;
         return false;
     }
     if (!is_path_within_root(root_canonical, real)) {

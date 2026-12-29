@@ -28,12 +28,16 @@ final class Live2DEditorElement extends AbstractEditorElement<Live2DEditorElemen
     @Override
     public void init() {
         super.init();
+        if (NativeRuntime.isReady() && element.model != null && !element.model.isBlank()) {
+            NativeLive2DInstance.probeAspectRatiosAsync(element.model, null);
+        }
         rightClickMenu.addClickableEntry("fancyl2d_choose_model", Component.translatable("fancyl2d.choose_model"),
                 (menu, entry) -> openContextMenuScreen(new ModelPickerScreen(editor, path -> {
                     if (!path.equals(element.model)) {
                         var before = createSnapshot();
                         element.model = path;
                         saveSnapshot(before);
+                        NativeLive2DInstance.probeAspectRatiosAsync(path, null);
                     }
                 })))
             .setIcon(MaterialIcons.FACE)

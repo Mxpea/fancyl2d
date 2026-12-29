@@ -93,6 +93,14 @@ private:
 class ClippingManagerGL33
     : public Csm::Rendering::CubismClippingManager<ClippingContextGL33, RenderTargetGL33> {
 public:
+    Csm::csmUint32 GetMaskGroupCount() const { return _clippingContextListForMask.GetSize(); }
+    Csm::csmInt32 GetMaxAtlasMaskCount() const {
+        return _renderTextureCount <= 1 ? 36 : 32 * _renderTextureCount;
+    }
+    bool ExceedsAtlasCapacity() const {
+        return static_cast<Csm::csmInt32>(GetMaskGroupCount()) > GetMaxAtlasMaskCount();
+    }
+
     void SetupClippingContext(
         Csm::CubismModel& model,
         RendererGL33* renderer,
@@ -108,6 +116,7 @@ public:
 
     static bool InitializeStatic(std::string& err);
     static void DoStaticRelease();
+    static int32_t GetMaxTextureSize();
 
     void Initialize(Csm::CubismModel* model) override;
     void Initialize(Csm::CubismModel* model, Csm::csmInt32 mask_buffer_count) override;
@@ -156,7 +165,57 @@ private:
     RenderTargetGL33* AcquireOffscreenBuffer(uint32_t width, uint32_t height);
     void ReleaseOffscreenBuffers();
 
+    void BuildStaticMeshBuffers(const Csm::CubismModel& model);
+    void DestroyMeshBuffers();
+    void UploadFramePositions(const Csm::CubismModel& model);
+
+    void UseProgram(GLuint program);
+    void UseVao(GLuint vao);
+    void UseTexture(int unit, GLuint tex);
+    void SetCullEnabled(bool enabled);
+    void SetBlendFunc(GLenum src_c, GLenum dst_c, GLenum src_a, GLenum dst_a);
+
     bool IsGeneratingMask() const { return clip_for_mask_ != nullptr; }
+
+    struct DrawableMeshSlice {
+        GLint base_vertex = 0;
+        int32_t vertex_count = 0;
+        size_t index_offset_bytes = 0;
+        int32_t index_count = 0;
+    };
+
+    struct GlDrawCache {
+        GLuint program = 0;
+        GLuint vao = 0;
+        GLuint tex[3]{0, 0, 0};
+        GLenum active_unit = 0;
+        int cull_enabled = -1;
+        GLenum blend_src_c = 0;
+        GLenum blend_dst_c = 0;
+        GLenum blend_src_a = 0;
+        GLenum blend_dst_a = 0;
+        int std_matrix_mode = 0;
+        int std_flip_v = -1;
+        int std_premultiplied = -1;
+        int blend_matrix_mode = 0;
+        int blend_flip_v = -1;
+        int blend_premultiplied = -1;
+
+        void Reset() { *this = GlDrawCache{}; }
+        void InvalidateTextureUnit0() {
+            tex[0] = 0;
+            active_unit = GL_TEXTURE0;
+        }
+    };
+
+    GLuint mesh_vao_ = 0;
+    GLuint mesh_pos_vbo_ = 0;
+    GLuint mesh_uv_vbo_ = 0;
+    GLuint mesh_ebo_ = 0;
+    std::vector<DrawableMeshSlice> mesh_slices_;
+    std::vector<float> frame_positions_;
+    size_t total_vertices_ = 0;
+    GlDrawCache draw_cache_{};
 
     std::vector<GLuint> textures_;
     std::vector<RenderTargetGL33> model_render_targets_;

@@ -43,6 +43,7 @@ final class Fl2dNative implements AutoCloseable {
 
     private final MethodHandle initFn;
     private final MethodHandle createModelFn;
+    private final MethodHandle probeAspectRatioFn;
     private final MethodHandle setConfigFn;
     private final MethodHandle getAspectRatioFn;
     private final MethodHandle startEntranceFn;
@@ -62,6 +63,9 @@ final class Fl2dNative implements AutoCloseable {
             FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
         this.createModelFn = downcall(linker, lookup, "fl2d_create_model",
             FunctionDescriptor.of(ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
+        this.probeAspectRatioFn = downcall(linker, lookup, "fl2d_probe_aspect_ratio",
+            FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS,
+                ValueLayout.ADDRESS, ValueLayout.ADDRESS));
         this.setConfigFn = downcallVoid(linker, lookup, "fl2d_set_config",
             FunctionDescriptor.ofVoid(ValueLayout.ADDRESS, ValueLayout.ADDRESS));
         this.getAspectRatioFn = downcall(linker, lookup, "fl2d_get_aspect_ratio",
@@ -76,8 +80,8 @@ final class Fl2dNative implements AutoCloseable {
             FunctionDescriptor.ofVoid(ValueLayout.ADDRESS, ValueLayout.JAVA_FLOAT, ValueLayout.JAVA_FLOAT));
         this.onTapFn = downcall(linker, lookup, "fl2d_on_tap",
             FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_FLOAT, ValueLayout.JAVA_FLOAT));
-        this.renderFn = downcallVoid(linker, lookup, "fl2d_render",
-            FunctionDescriptor.ofVoid(ValueLayout.ADDRESS));
+        this.renderFn = downcall(linker, lookup, "fl2d_render",
+            FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS));
         this.destroyModelFn = downcallVoid(linker, lookup, "fl2d_destroy_model",
             FunctionDescriptor.ofVoid(ValueLayout.ADDRESS));
         this.shutdownFn = downcallVoid(linker, lookup, "fl2d_shutdown",
@@ -127,6 +131,29 @@ final class Fl2dNative implements AutoCloseable {
                 StandardCharsets.UTF_8);
             MemorySegment nameSeg = call.allocateFrom(modelJsonName, StandardCharsets.UTF_8);
             return (MemorySegment) createModelFn.invokeExact(dirSeg, nameSeg);
+        } catch (Throwable t) {
+            throw propagate(t);
+        }
+    }
+
+    Live2DModelMetrics.AspectRatios probeAspectRatio(Path modelDir, String modelJsonName) {
+        try (Arena call = Arena.ofConfined()) {
+            MemorySegment dirSeg = call.allocateFrom(modelDir.toAbsolutePath().normalize().toString(),
+                StandardCharsets.UTF_8);
+            MemorySegment nameSeg = call.allocateFrom(modelJsonName, StandardCharsets.UTF_8);
+            MemorySegment canvasOut = call.allocate(ValueLayout.JAVA_FLOAT);
+            MemorySegment croppedOut = call.allocate(ValueLayout.JAVA_FLOAT);
+            int rc = (int) probeAspectRatioFn.invokeExact(dirSeg, nameSeg, canvasOut, croppedOut);
+            if (rc != 0) {
+                return null;
+            }
+            float canvas = canvasOut.get(ValueLayout.JAVA_FLOAT, 0L);
+            float cropped = croppedOut.get(ValueLayout.JAVA_FLOAT, 0L);
+            if (!Float.isFinite(canvas) || canvas <= 0.0f) {
+                return null;
+            }
+            float safeCropped = (Float.isFinite(cropped) && cropped > 0.0f) ? cropped : canvas;
+            return new Live2DModelMetrics.AspectRatios(canvas, safeCropped);
         } catch (Throwable t) {
             throw propagate(t);
         }
@@ -190,9 +217,9 @@ final class Fl2dNative implements AutoCloseable {
         }
     }
 
-    void render(MemorySegment handle) {
+    int render(MemorySegment handle) {
         try {
-            renderFn.invokeExact(handle);
+            return (int) renderFn.invokeExact(handle);
         } catch (Throwable t) {
             throw propagate(t);
         }

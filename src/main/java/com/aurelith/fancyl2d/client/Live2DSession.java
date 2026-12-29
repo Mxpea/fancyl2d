@@ -8,7 +8,7 @@ import net.minecraft.client.gui.screens.Screen;
 
 /** Owns one native Live2D instance independently of the lifetime of a FancyMenu element object. */
 final class Live2DSession implements AutoCloseable {
-    private static final long LOAD_TIMEOUT = 30_000_000_000L;
+    private static final long LOAD_TIMEOUT = 120_000_000_000L;
     private Live2DSettings settings;
     private final NativeLive2DInstance instance;
     private final long started = System.nanoTime();
@@ -114,7 +114,7 @@ final class Live2DSession implements AutoCloseable {
             if (owner.dialogues.isEmpty()) {
                 dialogueState.clearActiveBubble();
             } else {
-                Live2DDialogueRenderer.renderBubble(graphics, dialogueState, x, y, width, opacity, now);
+                Live2DDialogueRenderer.renderBubble(graphics, dialogueState, x, y, width, height, opacity, now);
             }
         }
     }

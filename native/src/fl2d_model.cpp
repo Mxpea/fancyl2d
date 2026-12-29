@@ -29,7 +29,10 @@ namespace {
 constexpr double kPi = 3.14159265358979323846;
 constexpr double kBlinkDurationSec = 0.240;
 constexpr double kReactionDurationSec = 0.350;
-constexpr float kAutoCropPadding = 0.06f;
+constexpr float kAutoCropBasePadding = 0.10f;
+constexpr float kMaxSwaySin = 0.0697565f; // sin(4 deg)
+constexpr float kMaxSwayCos = 0.9975641f; // cos(4 deg)
+constexpr size_t kPixelUploadBudgetPerFrame = 16u * 1024u * 1024u; // 4096x4096 pixels per frame
 
 constexpr size_t kMaxJsonBytes = 32u * 1024u * 1024u;
 constexpr size_t kMaxMocBytes = 128u * 1024u * 1024u;
@@ -121,6 +124,10 @@ void set_rotate_z(float m[16], float radians) {
 }
 
 } // namespace
+
+void free_stbi_pixels(uint8_t* ptr) noexcept {
+    stbi_image_free(ptr);
+}
 
 FancyL2DModel::FancyL2DModel()
     : rng_(std::random_device{}()) {}
@@ -421,31 +428,28 @@ bool FancyL2DModel::LoadFromDisk(
         ComputeStaticCropBounds();
     }
 
-    // Decode and premultiply textures OUTSIDE framework_mutex.
+    // Decode and premultiply textures in-place OUTSIDE framework_mutex.
     stbi_set_flip_vertically_on_load(0);
     pending_textures_.reserve(tex_reqs.size());
     for (const auto& req : tex_reqs) {
-        std::vector<uint8_t> encoded;
-        if (!read_file_bytes(req.path, kMaxImageBytes, encoded, err)) {
-            return false;
-        }
         int w = 0, h = 0, comp = 0;
-        stbi_uc* pixels = stbi_load_from_memory(
-            encoded.data(), static_cast<int>(encoded.size()), &w, &h, &comp, STBI_rgb_alpha);
+        std::unique_ptr<uint8_t[], StbiPixelDeleter> pixels;
+        {
+            std::vector<uint8_t> encoded;
+            if (!read_file_bytes(req.path, kMaxImageBytes, encoded, err)) {
+                return false;
+            }
+            pixels.reset(stbi_load_from_memory(
+                encoded.data(), static_cast<int>(encoded.size()), &w, &h, &comp, STBI_rgb_alpha));
+        } // encoded buffer freed immediately after decode.
         if (!pixels || w <= 0 || h <= 0) {
             err = "Failed to decode texture image";
             return false;
         }
-        PendingTexture pt;
-        pt.index = req.index;
-        pt.width = w;
-        pt.height = h;
-        const size_t byte_count = static_cast<size_t>(w) * static_cast<size_t>(h) * 4u;
-        pt.rgba_premultiplied.assign(pixels, pixels + byte_count);
-        stbi_image_free(pixels);
 
-        // Premultiply RGB by A on CPU for clean alpha compositing without dark/white halos.
-        uint8_t* p = pt.rgba_premultiplied.data();
+        // Premultiply RGB by A in-place on CPU for clean alpha compositing without dark/white halos.
+        const size_t byte_count = static_cast<size_t>(w) * static_cast<size_t>(h) * 4u;
+        uint8_t* p = pixels.get();
         for (size_t i = 0; i < byte_count; i += 4) {
             const uint32_t a = p[i + 3];
             p[i + 0] = static_cast<uint8_t>((static_cast<uint32_t>(p[i + 0]) * a + 127u) / 255u);
@@ -453,10 +457,112 @@ bool FancyL2DModel::LoadFromDisk(
             p[i + 2] = static_cast<uint8_t>((static_cast<uint32_t>(p[i + 2]) * a + 127u) / 255u);
         }
 
+        PendingTexture pt;
+        pt.index = req.index;
+        pt.width = w;
+        pt.height = h;
+        pt.stbi_pixels = std::move(pixels);
         pending_textures_.push_back(std::move(pt));
     }
 
     next_blink_ = NextBlinkInterval();
+    has_model_ = true;
+    return true;
+}
+
+bool FancyL2DModel::LoadForMetricsProbe(
+    const char* model_dir_utf8,
+    const char* model_json_name_utf8,
+    std::mutex& framework_mutex,
+    std::string& err) {
+    if (!is_non_empty(model_dir_utf8) || !is_non_empty(model_json_name_utf8)) {
+        err = "Empty model directory or model3.json name";
+        return false;
+    }
+
+    const std::filesystem::path dir_raw = path_from_utf8(model_dir_utf8);
+    if (dir_raw.empty()) {
+        err = "Invalid UTF-8 in model directory path";
+        return false;
+    }
+
+    std::error_code ec;
+    const std::filesystem::path root = std::filesystem::canonical(dir_raw, ec);
+    if (ec || !std::filesystem::is_directory(root, ec)) {
+        err = "Model directory does not exist or is not a directory";
+        return false;
+    }
+
+    std::filesystem::path model_json_path;
+    if (!resolve_contained_file(root, model_json_name_utf8, kModelJsonExts, model_json_path, err)) {
+        return false;
+    }
+
+    std::vector<uint8_t> setting_bytes;
+    if (!read_file_bytes(model_json_path, kMaxJsonBytes, setting_bytes, err)) {
+        return false;
+    }
+
+    std::lock_guard<std::mutex> lock(framework_mutex);
+    Csm::CubismModelSettingJson setting(
+        reinterpret_cast<const Csm::csmByte*>(setting_bytes.data()),
+        static_cast<Csm::csmSizeInt>(setting_bytes.size()));
+
+    const char* moc_name = setting.GetModelFileName();
+    if (!is_non_empty(moc_name)) {
+        err = "model3.json is missing FileReferences.Moc";
+        return false;
+    }
+
+    std::filesystem::path moc_path;
+    if (!resolve_contained_file(root, moc_name, kMocExts, moc_path, err)) {
+        return false;
+    }
+    std::vector<uint8_t> moc_bytes;
+    if (!read_file_bytes(moc_path, kMaxMocBytes, moc_bytes, err)) {
+        return false;
+    }
+
+    LoadModel(
+        reinterpret_cast<const Csm::csmByte*>(moc_bytes.data()),
+        static_cast<Csm::csmSizeInt>(moc_bytes.size()),
+        true);
+    if (!_model) {
+        err = "Failed to revive/initialize MOC3 model (check Live2D consistency)";
+        return false;
+    }
+
+    Live2D::Cubism::Core::csmVector2 size_px{};
+    Live2D::Cubism::Core::csmVector2 origin_px{};
+    float ppu = 1.0f;
+    Live2D::Cubism::Core::csmReadCanvasInfo(_model->GetModel(), &size_px, &origin_px, &ppu);
+    canvas_width_px_ = size_px.X;
+    canvas_height_px_ = size_px.Y;
+    origin_x_px_ = origin_px.X;
+    origin_y_px_ = origin_px.Y;
+    pixels_per_unit_ = ppu > 0.0f ? ppu : 1.0f;
+    if (!(canvas_width_px_ > 0.0f && canvas_height_px_ > 0.0f)) {
+        err = "Invalid model canvas dimensions";
+        return false;
+    }
+
+    if (const char* pose_name = setting.GetPoseFileName(); is_non_empty(pose_name)) {
+        std::filesystem::path p;
+        std::vector<uint8_t> bytes;
+        std::string sub_err;
+        if (resolve_contained_file(root, pose_name, kJsonExts, p, sub_err) &&
+            read_file_bytes(p, kMaxJsonBytes, bytes, sub_err)) {
+            LoadPose(reinterpret_cast<const Csm::csmByte*>(bytes.data()),
+                     static_cast<Csm::csmSizeInt>(bytes.size()));
+        }
+    }
+
+    if (_pose) {
+        _pose->UpdateParameters(_model, 0.0f);
+    }
+    _model->SaveParameters();
+    _model->Update();
+    ComputeStaticCropBounds();
     has_model_ = true;
     return true;
 }
@@ -693,10 +799,18 @@ void FancyL2DModel::ComputeStaticCropBounds() {
         const float box_w = max_x - min_x;
         const float box_h = max_y - min_y;
         if (box_w > 1e-4f && box_h > 1e-4f) {
+            const float rot_w = box_w * kMaxSwayCos + box_h * kMaxSwaySin;
+            const float rot_h = box_h * kMaxSwayCos + box_w * kMaxSwaySin;
+            const float extra_x = std::clamp(0.5f * (rot_w - box_w) / box_w, 0.0f, 0.06f);
+            const float extra_y = std::clamp(0.5f * (rot_h - box_h) / box_h, 0.0f, 0.06f);
+            const float padded_w = box_w * (1.0f + 2.0f * (kAutoCropBasePadding + extra_x));
+            const float padded_h = box_h * (1.0f + 2.0f * (kAutoCropBasePadding + extra_y));
+            const float canvas_w_u = canvas_width_px_ / pixels_per_unit_;
+            const float canvas_h_u = canvas_height_px_ / pixels_per_unit_;
             crop_center_x_ = (min_x + max_x) * 0.5f;
             crop_center_y_ = (min_y + max_y) * 0.5f;
-            crop_width_u_ = box_w * (1.0f + 2.0f * kAutoCropPadding);
-            crop_height_u_ = box_h * (1.0f + 2.0f * kAutoCropPadding);
+            crop_width_u_ = std::min(padded_w, std::max(canvas_w_u, box_w * 1.12f));
+            crop_height_u_ = std::min(padded_h, std::max(canvas_h_u, box_h * 1.12f));
             has_crop_bounds_ = true;
         }
     }
@@ -793,39 +907,118 @@ int32_t FancyL2DModel::OnTap(float x, float y) {
     return 0;
 }
 
-bool FancyL2DModel::EnsureGlResources(std::string& err) {
+namespace {
+
+void downsample_2x2_premultiplied(
+    const uint8_t* src,
+    int src_w,
+    int src_h,
+    int& out_w,
+    int& out_h,
+    std::vector<uint8_t>& dst) {
+    out_w = std::max(1, (src_w + 1) / 2);
+    out_h = std::max(1, (src_h + 1) / 2);
+    dst.resize(static_cast<size_t>(out_w) * static_cast<size_t>(out_h) * 4u);
+    for (int y = 0; y < out_h; ++y) {
+        const int sy0 = y * 2;
+        const int sy1 = std::min(sy0 + 1, src_h - 1);
+        for (int x = 0; x < out_w; ++x) {
+            const int sx0 = x * 2;
+            const int sx1 = std::min(sx0 + 1, src_w - 1);
+            const uint8_t* p00 = src + (static_cast<size_t>(sy0) * static_cast<size_t>(src_w) + static_cast<size_t>(sx0)) * 4u;
+            const uint8_t* p10 = src + (static_cast<size_t>(sy0) * static_cast<size_t>(src_w) + static_cast<size_t>(sx1)) * 4u;
+            const uint8_t* p01 = src + (static_cast<size_t>(sy1) * static_cast<size_t>(src_w) + static_cast<size_t>(sx0)) * 4u;
+            const uint8_t* p11 = src + (static_cast<size_t>(sy1) * static_cast<size_t>(src_w) + static_cast<size_t>(sx1)) * 4u;
+            uint8_t* out = dst.data() + (static_cast<size_t>(y) * static_cast<size_t>(out_w) + static_cast<size_t>(x)) * 4u;
+            for (int c = 0; c < 4; ++c) {
+                const uint32_t sum = p00[c] + p10[c] + p01[c] + p11[c];
+                out[c] = static_cast<uint8_t>((sum + 2u) / 4u);
+            }
+        }
+    }
+}
+
+void ensure_fits_max_texture_size(PendingTexture& pt, int max_tex) {
+    while (pt.width > max_tex || pt.height > max_tex) {
+        int next_w = 0;
+        int next_h = 0;
+        std::vector<uint8_t> halved;
+        downsample_2x2_premultiplied(pt.data(), pt.width, pt.height, next_w, next_h, halved);
+        pt.stbi_pixels.reset();
+        pt.resized_pixels = std::move(halved);
+        pt.width = next_w;
+        pt.height = next_h;
+    }
+}
+
+} // namespace
+
+int32_t FancyL2DModel::EnsureGlResourcesProgressive(std::string& err) {
     if (gl_initialized_) {
-        return true;
+        return 0;
     }
     if (!has_model_ || !_model) {
         err = "Model is not loaded";
-        return false;
+        return -1;
     }
 
     if (!textures_uploaded_) {
+        if (uploaded_textures_.size() != pending_textures_.size()) {
+            uploaded_textures_.assign(pending_textures_.size(), 0);
+        }
+
+        const int max_tex = std::max(256, RendererGL33::GetMaxTextureSize());
         glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
         glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
         glPixelStorei(GL_UNPACK_SKIP_ROWS, 0);
         glPixelStorei(GL_UNPACK_SKIP_PIXELS, 0);
+        glActiveTexture(GL_TEXTURE0);
 
-        uploaded_textures_.assign(pending_textures_.size(), 0);
-        for (size_t i = 0; i < pending_textures_.size(); ++i) {
-            const auto& pt = pending_textures_[i];
+        // Drain stale GL errors before checking texture upload status.
+        while (glGetError() != GL_NO_ERROR) {}
+
+        size_t uploaded_pixels = 0;
+        while (next_texture_upload_ < pending_textures_.size()) {
+            auto& pt = pending_textures_[next_texture_upload_];
+            const size_t pt_pixels = static_cast<size_t>(std::max(1, pt.width)) *
+                                     static_cast<size_t>(std::max(1, pt.height));
+            if (uploaded_pixels > 0 && uploaded_pixels + pt_pixels > kPixelUploadBudgetPerFrame) {
+                return 1; // Upload remaining textures on subsequent frames.
+            }
+
+            ensure_fits_max_texture_size(pt, max_tex);
+
             GLuint tex = 0;
             glGenTextures(1, &tex);
             glBindTexture(GL_TEXTURE_2D, tex);
             glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8,
                          pt.width, pt.height, 0,
-                         GL_RGBA, GL_UNSIGNED_BYTE, pt.rgba_premultiplied.data());
+                         GL_RGBA, GL_UNSIGNED_BYTE, pt.data());
+            const GLenum gl_err = glGetError();
+            GLint alloc_w = 0;
+            glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_WIDTH, &alloc_w);
+            if (gl_err != GL_NO_ERROR || alloc_w <= 0) {
+                glBindTexture(GL_TEXTURE_2D, 0);
+                glDeleteTextures(1, &tex);
+                pt.release();
+                err = "Texture upload failed (glError=" + std::to_string(gl_err) +
+                      ", size=" + std::to_string(pt.width) + "x" + std::to_string(pt.height) +
+                      ", max=" + std::to_string(max_tex) + ")";
+                return -1;
+            }
             glGenerateMipmap(GL_TEXTURE_2D);
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
             glBindTexture(GL_TEXTURE_2D, 0);
-            uploaded_textures_[i] = tex;
+
+            uploaded_textures_[next_texture_upload_] = tex;
+            pt.release(); // Free CPU buffer immediately after GPU upload.
+            uploaded_pixels += static_cast<size_t>(pt.width) * static_cast<size_t>(pt.height);
+            ++next_texture_upload_;
         }
-        // Release CPU-side decoded pixel buffers now that they are on the GPU.
+
         pending_textures_.clear();
         pending_textures_.shrink_to_fit();
         textures_uploaded_ = true;
@@ -837,7 +1030,7 @@ bool FancyL2DModel::EnsureGlResources(std::string& err) {
     auto* renderer = GetRenderer<RendererGL33>();
     if (!renderer) {
         err = "Failed to create RendererGL33";
-        return false;
+        return -1;
     }
     renderer->IsPremultipliedAlpha(true);
     for (uint32_t i = 0; i < static_cast<uint32_t>(uploaded_textures_.size()); ++i) {
@@ -845,40 +1038,42 @@ bool FancyL2DModel::EnsureGlResources(std::string& err) {
     }
 
     gl_initialized_ = true;
-    return true;
+    return 0;
 }
 
 uint32_t FancyL2DModel::ResizeFbo(int32_t width, int32_t height, std::string& err) {
+    std::lock_guard<std::mutex> lock(state_mutex_);
     if (width <= 0 || height <= 0) {
         err = "Invalid FBO dimensions";
         return 0;
     }
+    const int32_t max_tex = std::max<int32_t>(256, RendererGL33::GetMaxTextureSize());
+    const int32_t clamped_w = std::min(width, max_tex);
+    const int32_t clamped_h = std::min(height, max_tex);
 
-    if (fbo_.IsValid() && fbo_width_ == width && fbo_height_ == height) {
+    if (fbo_.IsValid() && fbo_width_ == clamped_w && fbo_height_ == clamped_h) {
         return fbo_.GetColorTexture();
     }
 
-    if (!fbo_.Create(static_cast<uint32_t>(width), static_cast<uint32_t>(height), GL_LINEAR, GL_CLAMP_TO_EDGE)) {
+    if (!fbo_.Create(static_cast<uint32_t>(clamped_w), static_cast<uint32_t>(clamped_h), GL_LINEAR, GL_CLAMP_TO_EDGE)) {
         err = "Failed to create model offscreen framebuffer";
         return 0;
     }
 
-    fbo_width_ = width;
-    fbo_height_ = height;
+    fbo_width_ = clamped_w;
+    fbo_height_ = clamped_h;
 
     // Clear newly allocated FBO to fully transparent.
     fbo_.BeginDraw();
-    glViewport(0, 0, width, height);
+    glViewport(0, 0, fbo_width_, fbo_height_);
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     glDisable(GL_SCISSOR_TEST);
     fbo_.Clear(0.0f, 0.0f, 0.0f, 0.0f);
     fbo_.EndDraw();
 
-    if (!EnsureGlResources(err)) {
-        return 0;
+    if (gl_initialized_) {
+        SetRenderTargetSize(static_cast<Csm::csmUint32>(fbo_width_), static_cast<Csm::csmUint32>(fbo_height_));
     }
-
-    SetRenderTargetSize(static_cast<Csm::csmUint32>(width), static_cast<Csm::csmUint32>(height));
     return fbo_.GetColorTexture();
 }
 
@@ -909,24 +1104,25 @@ const float* FancyL2DModel::LegwearVertexHook(void* user_data, int32_t, const fl
     return self->leg_moved_vertices_.data();
 }
 
-void FancyL2DModel::Render(std::string& err) {
+int32_t FancyL2DModel::Render(std::string& err) {
     std::lock_guard<std::mutex> lock(state_mutex_);
     if (!has_model_ || !_model) {
         err = "Model is not loaded";
-        return;
+        return -1;
     }
     if (!fbo_.IsValid()) {
         err = "Model FBO has not been initialized (call fl2d_resize_fbo first)";
-        return;
+        return -1;
     }
-    if (!EnsureGlResources(err)) {
-        return;
+    const int32_t init_rc = EnsureGlResourcesProgressive(err);
+    if (init_rc != 0) {
+        return init_rc;
     }
 
     auto* renderer = GetRenderer<RendererGL33>();
     if (!renderer) {
         err = "RendererGL33 missing";
-        return;
+        return -1;
     }
 
     Csm::CubismMatrix44 mvp = ComputeMvp();
@@ -948,6 +1144,7 @@ void FancyL2DModel::Render(std::string& err) {
     renderer->ClearVertexOverrideHook();
 
     fbo_.EndDraw();
+    return 0;
 }
 
 void FancyL2DModel::DestroyGlResources() {
@@ -957,6 +1154,9 @@ void FancyL2DModel::DestroyGlResources() {
         glDeleteTextures(static_cast<GLsizei>(uploaded_textures_.size()), uploaded_textures_.data());
     }
     uploaded_textures_.clear();
+    pending_textures_.clear();
+    pending_textures_.shrink_to_fit();
+    next_texture_upload_ = 0;
     gl_initialized_ = false;
     textures_uploaded_ = false;
 }

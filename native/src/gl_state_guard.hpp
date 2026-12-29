@@ -25,6 +25,7 @@ private:
     GLint read_fbo_ = 0;
     GLint vao_ = 0;
     GLint array_buffer_ = 0;
+    GLint element_array_buffer_ = 0;
     GLint program_ = 0;
     GLint active_texture_ = GL_TEXTURE0;
     GLint tex2d_bindings_[kSavedTextureUnits]{};

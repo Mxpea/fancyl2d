@@ -11,6 +11,7 @@
 
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <random>
 #include <string>
@@ -20,11 +21,35 @@ namespace fl2d {
 
 namespace Csm = Live2D::Cubism::Framework;
 
+void free_stbi_pixels(uint8_t* ptr) noexcept;
+
+struct StbiPixelDeleter {
+    void operator()(uint8_t* ptr) const noexcept {
+        if (ptr) {
+            free_stbi_pixels(ptr);
+        }
+    }
+};
+
 struct PendingTexture {
     uint32_t index = 0;
     int width = 0;
     int height = 0;
-    std::vector<uint8_t> rgba_premultiplied;
+    std::unique_ptr<uint8_t[], StbiPixelDeleter> stbi_pixels;
+    std::vector<uint8_t> resized_pixels;
+
+    uint8_t* data() noexcept {
+        return resized_pixels.empty() ? stbi_pixels.get() : resized_pixels.data();
+    }
+
+    const uint8_t* data() const noexcept {
+        return resized_pixels.empty() ? stbi_pixels.get() : resized_pixels.data();
+    }
+
+    void release() noexcept {
+        stbi_pixels.reset();
+        std::vector<uint8_t>().swap(resized_pixels);
+    }
 };
 
 struct HitAreaEntry {
@@ -52,6 +77,13 @@ public:
         std::mutex& framework_mutex,
         std::string& err);
 
+    // Lightweight CPU-only load for aspect ratio probing (skips textures/motions/physics).
+    bool LoadForMetricsProbe(
+        const char* model_dir_utf8,
+        const char* model_json_name_utf8,
+        std::mutex& framework_mutex,
+        std::string& err);
+
     void SetConfig(const Fl2dConfig& config);
     float GetAspectRatio(bool auto_crop) const;
     void StartEntrance(int32_t from_x, int32_t from_y, int32_t duration_ms);
@@ -61,11 +93,12 @@ public:
 
     // Render-thread only (caller must hold GlStateGuard).
     uint32_t ResizeFbo(int32_t width, int32_t height, std::string& err);
-    void Render(std::string& err);
+    // Returns 0 on success, 1 while progressive texture upload is still pending, -1 on error.
+    int32_t Render(std::string& err);
     void DestroyGlResources();
 
 private:
-    bool EnsureGlResources(std::string& err);
+    int32_t EnsureGlResourcesProgressive(std::string& err);
     Csm::CubismMatrix44 ComputeMvp(float* out_bottom_offset_px = nullptr) const;
     void StartRandomMotion(const std::string& group, Csm::csmInt32 priority);
     void StartExpression(const std::string& name);
@@ -79,6 +112,7 @@ private:
 
     // CPU assets pending upload on the render thread.
     std::vector<PendingTexture> pending_textures_;
+    size_t next_texture_upload_ = 0;
     std::vector<GLuint> uploaded_textures_;
     bool gl_initialized_ = false;
     bool textures_uploaded_ = false;

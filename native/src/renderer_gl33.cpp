@@ -60,17 +60,10 @@ struct ShaderCacheGL33 {
     DrawableProgram standard;
     DrawableProgram blend;
 
-    GLuint mesh_vao = 0;
-    GLuint mesh_pos_vbo = 0;
-    GLuint mesh_uv_vbo = 0;
-    GLuint mesh_ebo = 0;
-    size_t pos_capacity = 0;
-    size_t uv_capacity = 0;
-    size_t idx_capacity = 0;
-
     GLuint quad_vao = 0;
     GLuint quad_vbo = 0;
     GLuint quad_ebo = 0;
+    int32_t max_texture_size = 4096;
     bool initialized = false;
 };
 
@@ -136,55 +129,7 @@ GLuint link_program(const char* vert_src, const char* frag_src, std::string& err
     return prog;
 }
 
-void upload_buffer(GLenum target, GLuint buffer, const void* data, size_t bytes, size_t& capacity) {
-    glBindBuffer(target, buffer);
-    if (bytes > capacity) {
-        size_t next = std::max(bytes, capacity == 0 ? bytes * 2 : capacity * 2);
-        glBufferData(target, static_cast<GLsizeiptr>(next), nullptr, GL_STREAM_DRAW);
-        capacity = next;
-    } else {
-        // Orphan existing storage to avoid GPU pipeline stalls.
-        glBufferData(target, static_cast<GLsizeiptr>(capacity), nullptr, GL_STREAM_DRAW);
-    }
-    if (bytes > 0) {
-        glBufferSubData(target, 0, static_cast<GLsizeiptr>(bytes), data);
-    }
-}
-
-void draw_dynamic_mesh(
-    const float* positions,
-    const float* uvs,
-    int32_t vertex_count,
-    const uint16_t* indices,
-    int32_t index_count) {
-    if (vertex_count <= 0 || index_count <= 0 || !positions || !uvs || !indices) {
-        return;
-    }
-    const size_t pos_bytes = static_cast<size_t>(vertex_count) * 2 * sizeof(float);
-    const size_t uv_bytes = static_cast<size_t>(vertex_count) * 2 * sizeof(float);
-    const size_t idx_bytes = static_cast<size_t>(index_count) * sizeof(uint16_t);
-
-    glBindVertexArray(g_cache.mesh_vao);
-    upload_buffer(GL_ARRAY_BUFFER, g_cache.mesh_pos_vbo, positions, pos_bytes, g_cache.pos_capacity);
-    upload_buffer(GL_ARRAY_BUFFER, g_cache.mesh_uv_vbo, uvs, uv_bytes, g_cache.uv_capacity);
-    upload_buffer(GL_ELEMENT_ARRAY_BUFFER, g_cache.mesh_ebo, indices, idx_bytes, g_cache.idx_capacity);
-    glDrawElements(GL_TRIANGLES, index_count, GL_UNSIGNED_SHORT, nullptr);
-}
-
-void draw_quad() {
-    glBindVertexArray(g_cache.quad_vao);
-    glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_SHORT, nullptr);
-}
-
-void set_culling(bool culling) {
-    if (culling) {
-        glEnable(GL_CULL_FACE);
-    } else {
-        glDisable(GL_CULL_FACE);
-    }
-    glCullFace(GL_BACK);
-    glFrontFace(GL_CCW);
-}
+// --- Helpers ---
 
 // Returns -1 to use the fast standard shader, or >= 0 for Cubism 5.3 color blend mode.
 int decode_color_blend_shader_mode(const Csm::csmBlendMode& mode) {
@@ -275,13 +220,24 @@ bool RenderTargetGL33::Create(uint32_t width, uint32_t height, GLint filter, GLi
     if (width == 0 || height == 0) {
         return false;
     }
+    const uint32_t max_tex = static_cast<uint32_t>(std::max<int32_t>(256, RendererGL33::GetMaxTextureSize()));
+    width = std::min(width, max_tex);
+    height = std::min(height, max_tex);
     Destroy();
 
+    glActiveTexture(GL_TEXTURE0);
     glGenTextures(1, &color_tex_);
     glBindTexture(GL_TEXTURE_2D, color_tex_);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8,
                  static_cast<GLsizei>(width), static_cast<GLsizei>(height),
                  0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    GLint alloc_width = 0;
+    glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_WIDTH, &alloc_width);
+    if (alloc_width <= 0) {
+        glBindTexture(GL_TEXTURE_2D, 0);
+        Destroy();
+        return false;
+    }
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, wrap);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, wrap);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter);
@@ -390,15 +346,23 @@ void ClippingManagerGL33::SetupClippingContext(
     if (using_clip_count <= 0) {
         return;
     }
-
-    glViewport(0, 0,
-               static_cast<GLsizei>(_clippingMaskBufferSize.X),
-               static_cast<GLsizei>(_clippingMaskBufferSize.Y));
+    if (using_clip_count > GetMaxAtlasMaskCount()) {
+        // Dynamically fall back to high-precision per-drawable masks if active masks exceed atlas capacity.
+        renderer->UseHighPrecisionMask(true);
+        SetupMatrixForHighPrecision(model, false, object_type, renderer->GetMvpMatrix());
+        return;
+    }
 
     _currentMaskBuffer = (object_type == Csm::Rendering::CubismRenderer::DrawableObjectType_Offscreen)
         ? renderer->GetOffscreenMaskBuffer(0)
         : renderer->GetDrawableMaskBuffer(0);
+    if (!_currentMaskBuffer || !_currentMaskBuffer->IsValid()) {
+        return;
+    }
     _currentMaskBuffer->BeginDraw(last_fbo);
+    glViewport(0, 0,
+               static_cast<GLsizei>(_currentMaskBuffer->GetWidth()),
+               static_cast<GLsizei>(_currentMaskBuffer->GetHeight()));
     renderer->PreDraw();
 
     SetupLayoutBounds(using_clip_count);
@@ -428,17 +392,25 @@ void ClippingManagerGL33::SetupClippingContext(
             (object_type == Csm::Rendering::CubismRenderer::DrawableObjectType_Offscreen)
                 ? renderer->GetOffscreenMaskBuffer(cc->_bufferIndex)
                 : renderer->GetDrawableMaskBuffer(cc->_bufferIndex);
+        if (!mask_buffer || !mask_buffer->IsValid()) {
+            cc->_isUsing = false;
+            continue;
+        }
 
         if (_currentMaskBuffer != mask_buffer) {
             _currentMaskBuffer->EndDraw();
             _currentMaskBuffer = mask_buffer;
             _currentMaskBuffer->BeginDraw(last_fbo);
+            glViewport(0, 0,
+                       static_cast<GLsizei>(_currentMaskBuffer->GetWidth()),
+                       static_cast<GLsizei>(_currentMaskBuffer->GetHeight()));
             renderer->PreDraw();
         }
 
         _tmpBoundsOnModel.SetRect(all_rect);
         _tmpBoundsOnModel.Expand(all_rect->Width * kMargin, all_rect->Height * kMargin);
         if (_tmpBoundsOnModel.Width <= 0.0f || _tmpBoundsOnModel.Height <= 0.0f) {
+            cc->_isUsing = false;
             continue;
         }
 
@@ -483,6 +455,7 @@ RendererGL33::RendererGL33(Csm::csmUint32 width, Csm::csmUint32 height)
     : CubismRenderer(width, height) {}
 
 RendererGL33::~RendererGL33() {
+    DestroyMeshBuffers();
     CSM_DELETE_SELF(ClippingManagerGL33, drawable_clip_manager_);
     CSM_DELETE_SELF(ClippingManagerGL33, offscreen_clip_manager_);
     drawable_clip_manager_ = nullptr;
@@ -494,15 +467,25 @@ RendererGL33::~RendererGL33() {
     offscreen_pool_.clear();
 }
 
+int32_t RendererGL33::GetMaxTextureSize() {
+    return g_cache.max_texture_size;
+}
+
 bool RendererGL33::InitializeStatic(std::string& err) {
     if (g_cache.initialized) {
         return true;
     }
 
+    GLint max_tex = 0;
+    glGetIntegerv(GL_MAX_TEXTURE_SIZE, &max_tex);
+    g_cache.max_texture_size = max_tex >= 256 ? static_cast<int32_t>(max_tex) : 4096;
+
     g_cache.copy.program = link_program(shaders::kVertCopy, shaders::kFragCopy, err);
     if (!g_cache.copy.program) { DoStaticRelease(); return false; }
     g_cache.copy.tex0 = glGetUniformLocation(g_cache.copy.program, "s_texture0");
     g_cache.copy.base_color = glGetUniformLocation(g_cache.copy.program, "u_baseColor");
+    glUseProgram(g_cache.copy.program);
+    if (g_cache.copy.tex0 >= 0) glUniform1i(g_cache.copy.tex0, 0);
 
     g_cache.setup_mask.program = link_program(shaders::kVertSetupMask, shaders::kFragSetupMask, err);
     if (!g_cache.setup_mask.program) { DoStaticRelease(); return false; }
@@ -510,29 +493,23 @@ bool RendererGL33::InitializeStatic(std::string& err) {
     g_cache.setup_mask.clip_matrix = glGetUniformLocation(g_cache.setup_mask.program, "u_clipMatrix");
     g_cache.setup_mask.channel_flag = glGetUniformLocation(g_cache.setup_mask.program, "u_channelFlag");
     g_cache.setup_mask.base_color = glGetUniformLocation(g_cache.setup_mask.program, "u_baseColor");
+    glUseProgram(g_cache.setup_mask.program);
+    if (g_cache.setup_mask.tex0 >= 0) glUniform1i(g_cache.setup_mask.tex0, 0);
 
     g_cache.standard.program = link_program(shaders::kVertStandard, shaders::kFragStandard, err);
     if (!g_cache.standard.program) { DoStaticRelease(); return false; }
     load_drawable_uniforms(g_cache.standard);
+    glUseProgram(g_cache.standard.program);
+    if (g_cache.standard.tex0 >= 0) glUniform1i(g_cache.standard.tex0, 0);
+    if (g_cache.standard.tex1 >= 0) glUniform1i(g_cache.standard.tex1, 1);
 
     g_cache.blend.program = link_program(shaders::kVertBlend, shaders::kFragBlend, err);
     if (!g_cache.blend.program) { DoStaticRelease(); return false; }
     load_drawable_uniforms(g_cache.blend);
-
-    // Dynamic mesh VAO with separate position & UV VBOs + EBO.
-    glGenVertexArrays(1, &g_cache.mesh_vao);
-    glGenBuffers(1, &g_cache.mesh_pos_vbo);
-    glGenBuffers(1, &g_cache.mesh_uv_vbo);
-    glGenBuffers(1, &g_cache.mesh_ebo);
-
-    glBindVertexArray(g_cache.mesh_vao);
-    glBindBuffer(GL_ARRAY_BUFFER, g_cache.mesh_pos_vbo);
-    glEnableVertexAttribArray(0);
-    glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 2 * sizeof(float), nullptr);
-    glBindBuffer(GL_ARRAY_BUFFER, g_cache.mesh_uv_vbo);
-    glEnableVertexAttribArray(1);
-    glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 2 * sizeof(float), nullptr);
-    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, g_cache.mesh_ebo);
+    glUseProgram(g_cache.blend.program);
+    if (g_cache.blend.tex0 >= 0) glUniform1i(g_cache.blend.tex0, 0);
+    if (g_cache.blend.tex1 >= 0) glUniform1i(g_cache.blend.tex1, 1);
+    if (g_cache.blend.blend_tex >= 0) glUniform1i(g_cache.blend.blend_tex, 2);
 
     // Static fullscreen quad VAO.
     glGenVertexArrays(1, &g_cache.quad_vao);
@@ -551,6 +528,7 @@ bool RendererGL33::InitializeStatic(std::string& err) {
     glBufferData(GL_ELEMENT_ARRAY_BUFFER, sizeof(kQuadIndices), kQuadIndices, GL_STATIC_DRAW);
 
     glBindVertexArray(0);
+    glUseProgram(0);
     g_cache.initialized = true;
     return true;
 }
@@ -569,17 +547,177 @@ void RendererGL33::DoStaticRelease() {
         del_prog(g_cache.blend.program);
     }
     if (glad_glDeleteBuffers) {
-        if (g_cache.mesh_pos_vbo) glDeleteBuffers(1, &g_cache.mesh_pos_vbo);
-        if (g_cache.mesh_uv_vbo) glDeleteBuffers(1, &g_cache.mesh_uv_vbo);
-        if (g_cache.mesh_ebo) glDeleteBuffers(1, &g_cache.mesh_ebo);
         if (g_cache.quad_vbo) glDeleteBuffers(1, &g_cache.quad_vbo);
         if (g_cache.quad_ebo) glDeleteBuffers(1, &g_cache.quad_ebo);
     }
     if (glad_glDeleteVertexArrays) {
-        if (g_cache.mesh_vao) glDeleteVertexArrays(1, &g_cache.mesh_vao);
         if (g_cache.quad_vao) glDeleteVertexArrays(1, &g_cache.quad_vao);
     }
     g_cache = ShaderCacheGL33{};
+}
+
+void RendererGL33::DestroyMeshBuffers() {
+    if (glad_glDeleteBuffers) {
+        if (mesh_pos_vbo_) { glDeleteBuffers(1, &mesh_pos_vbo_); mesh_pos_vbo_ = 0; }
+        if (mesh_uv_vbo_) { glDeleteBuffers(1, &mesh_uv_vbo_); mesh_uv_vbo_ = 0; }
+        if (mesh_ebo_) { glDeleteBuffers(1, &mesh_ebo_); mesh_ebo_ = 0; }
+    }
+    if (glad_glDeleteVertexArrays) {
+        if (mesh_vao_) { glDeleteVertexArrays(1, &mesh_vao_); mesh_vao_ = 0; }
+    }
+    mesh_slices_.clear();
+    frame_positions_.clear();
+    total_vertices_ = 0;
+}
+
+void RendererGL33::BuildStaticMeshBuffers(const Csm::CubismModel& model) {
+    DestroyMeshBuffers();
+
+    const Csm::csmInt32 drawable_count = model.GetDrawableCount();
+    mesh_slices_.assign(static_cast<size_t>(std::max<Csm::csmInt32>(0, drawable_count)), DrawableMeshSlice{});
+
+    std::vector<float> static_uvs;
+    std::vector<uint16_t> static_indices;
+    size_t vert_cursor = 0;
+    size_t idx_cursor = 0;
+
+    for (Csm::csmInt32 i = 0; i < drawable_count; ++i) {
+        const int32_t vcount = model.GetDrawableVertexCount(i);
+        const int32_t icount = model.GetDrawableVertexIndexCount(i);
+        const float* uvs = reinterpret_cast<const float*>(model.GetDrawableVertexUvs(i));
+        const uint16_t* indices = model.GetDrawableVertexIndices(i);
+        if (vcount <= 0 || icount <= 0 || !uvs || !indices) {
+            continue;
+        }
+        DrawableMeshSlice slice;
+        slice.base_vertex = static_cast<GLint>(vert_cursor);
+        slice.vertex_count = vcount;
+        slice.index_offset_bytes = idx_cursor * sizeof(uint16_t);
+        slice.index_count = icount;
+        mesh_slices_[static_cast<size_t>(i)] = slice;
+
+        static_uvs.insert(static_uvs.end(), uvs, uvs + static_cast<size_t>(vcount) * 2u);
+        static_indices.insert(static_indices.end(), indices, indices + static_cast<size_t>(icount));
+        vert_cursor += static_cast<size_t>(vcount);
+        idx_cursor += static_cast<size_t>(icount);
+    }
+
+    total_vertices_ = vert_cursor;
+    frame_positions_.assign(total_vertices_ * 2u, 0.0f);
+    if (total_vertices_ == 0 || static_indices.empty()) {
+        return;
+    }
+
+    glGenVertexArrays(1, &mesh_vao_);
+    glGenBuffers(1, &mesh_pos_vbo_);
+    glGenBuffers(1, &mesh_uv_vbo_);
+    glGenBuffers(1, &mesh_ebo_);
+
+    glBindVertexArray(mesh_vao_);
+
+    glBindBuffer(GL_ARRAY_BUFFER, mesh_pos_vbo_);
+    glBufferData(GL_ARRAY_BUFFER,
+                 static_cast<GLsizeiptr>(total_vertices_ * 2u * sizeof(float)),
+                 nullptr, GL_STREAM_DRAW);
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 2 * sizeof(float), nullptr);
+
+    glBindBuffer(GL_ARRAY_BUFFER, mesh_uv_vbo_);
+    glBufferData(GL_ARRAY_BUFFER,
+                 static_cast<GLsizeiptr>(static_uvs.size() * sizeof(float)),
+                 static_uvs.data(), GL_STATIC_DRAW);
+    glEnableVertexAttribArray(1);
+    glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 2 * sizeof(float), nullptr);
+
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, mesh_ebo_);
+    glBufferData(GL_ELEMENT_ARRAY_BUFFER,
+                 static_cast<GLsizeiptr>(static_indices.size() * sizeof(uint16_t)),
+                 static_indices.data(), GL_STATIC_DRAW);
+
+    glBindVertexArray(0);
+}
+
+void RendererGL33::UploadFramePositions(const Csm::CubismModel& model) {
+    if (total_vertices_ == 0 || mesh_pos_vbo_ == 0) {
+        return;
+    }
+    const Csm::csmInt32 drawable_count = model.GetDrawableCount();
+    const size_t limit = std::min(mesh_slices_.size(), static_cast<size_t>(std::max<Csm::csmInt32>(0, drawable_count)));
+    for (size_t i = 0; i < limit; ++i) {
+        const auto& slice = mesh_slices_[i];
+        if (slice.vertex_count <= 0) {
+            continue;
+        }
+        const Csm::csmInt32 di = static_cast<Csm::csmInt32>(i);
+        const float* vertices = model.GetDrawableVertices(di);
+        if (vertex_hook_.callback && vertex_hook_.drawable_index == di) {
+            vertices = vertex_hook_.callback(vertex_hook_.user_data, di, vertices, slice.vertex_count);
+        }
+        if (vertices) {
+            std::memcpy(
+                frame_positions_.data() + static_cast<size_t>(slice.base_vertex) * 2u,
+                vertices,
+                static_cast<size_t>(slice.vertex_count) * 2u * sizeof(float));
+        }
+    }
+
+    const GLsizeiptr total_bytes = static_cast<GLsizeiptr>(frame_positions_.size() * sizeof(float));
+    glBindBuffer(GL_ARRAY_BUFFER, mesh_pos_vbo_);
+    // Single orphan + upload per frame for all drawable vertex positions.
+    glBufferData(GL_ARRAY_BUFFER, total_bytes, nullptr, GL_STREAM_DRAW);
+    glBufferSubData(GL_ARRAY_BUFFER, 0, total_bytes, frame_positions_.data());
+}
+
+void RendererGL33::UseProgram(GLuint program) {
+    if (draw_cache_.program != program) {
+        glUseProgram(program);
+        draw_cache_.program = program;
+    }
+}
+
+void RendererGL33::UseVao(GLuint vao) {
+    if (draw_cache_.vao != vao) {
+        glBindVertexArray(vao);
+        draw_cache_.vao = vao;
+    }
+}
+
+void RendererGL33::UseTexture(int unit, GLuint tex) {
+    if (unit < 0 || unit >= 3) {
+        return;
+    }
+    const GLenum gl_unit = static_cast<GLenum>(GL_TEXTURE0 + unit);
+    if (draw_cache_.tex[unit] != tex) {
+        if (draw_cache_.active_unit != gl_unit) {
+            glActiveTexture(gl_unit);
+            draw_cache_.active_unit = gl_unit;
+        }
+        glBindTexture(GL_TEXTURE_2D, tex);
+        draw_cache_.tex[unit] = tex;
+    }
+}
+
+void RendererGL33::SetCullEnabled(bool enabled) {
+    const int next = enabled ? 1 : 0;
+    if (draw_cache_.cull_enabled != next) {
+        if (enabled) {
+            glEnable(GL_CULL_FACE);
+        } else {
+            glDisable(GL_CULL_FACE);
+        }
+        draw_cache_.cull_enabled = next;
+    }
+}
+
+void RendererGL33::SetBlendFunc(GLenum src_c, GLenum dst_c, GLenum src_a, GLenum dst_a) {
+    if (draw_cache_.blend_src_c != src_c || draw_cache_.blend_dst_c != dst_c ||
+        draw_cache_.blend_src_a != src_a || draw_cache_.blend_dst_a != dst_a) {
+        glBlendFuncSeparate(src_c, dst_c, src_a, dst_a);
+        draw_cache_.blend_src_c = src_c;
+        draw_cache_.blend_dst_c = dst_c;
+        draw_cache_.blend_src_a = src_a;
+        draw_cache_.blend_dst_a = dst_a;
+    }
 }
 
 void RendererGL33::Initialize(Csm::CubismModel* model) {
@@ -600,12 +738,20 @@ void RendererGL33::Initialize(Csm::CubismModel* model, Csm::csmInt32 mask_buffer
         }
     }
 
+    const int32_t default_mask_size = std::min<int32_t>(512, GetMaxTextureSize());
+    bool exceeds_atlas = false;
+
     CSM_DELETE_SELF(ClippingManagerGL33, drawable_clip_manager_);
     drawable_clip_manager_ = nullptr;
     drawable_masks_.clear();
     if (model->IsUsingMasking()) {
         drawable_clip_manager_ = CSM_NEW ClippingManagerGL33();
         drawable_clip_manager_->Initialize(*model, mask_buffer_count, DrawableObjectType_Drawable);
+        drawable_clip_manager_->SetClippingMaskBufferSize(
+            static_cast<float>(default_mask_size), static_cast<float>(default_mask_size));
+        if (drawable_clip_manager_->ExceedsAtlasCapacity()) {
+            exceeds_atlas = true;
+        }
         const auto sz = drawable_clip_manager_->GetClippingMaskBufferSize();
         drawable_masks_.resize(static_cast<size_t>(mask_buffer_count));
         for (auto& rt : drawable_masks_) {
@@ -619,12 +765,23 @@ void RendererGL33::Initialize(Csm::CubismModel* model, Csm::csmInt32 mask_buffer
     if (model->IsUsingMaskingForOffscreen()) {
         offscreen_clip_manager_ = CSM_NEW ClippingManagerGL33();
         offscreen_clip_manager_->Initialize(*model, mask_buffer_count, DrawableObjectType_Offscreen);
+        offscreen_clip_manager_->SetClippingMaskBufferSize(
+            static_cast<float>(default_mask_size), static_cast<float>(default_mask_size));
+        if (offscreen_clip_manager_->ExceedsAtlasCapacity()) {
+            exceeds_atlas = true;
+        }
         const auto sz = offscreen_clip_manager_->GetClippingMaskBufferSize();
         offscreen_masks_.resize(static_cast<size_t>(mask_buffer_count));
         for (auto& rt : offscreen_masks_) {
             rt.Create(static_cast<uint32_t>(sz.X), static_cast<uint32_t>(sz.Y), GL_LINEAR, GL_CLAMP_TO_EDGE);
         }
     }
+
+    if (exceeds_atlas) {
+        UseHighPrecisionMask(true);
+    }
+
+    BuildStaticMeshBuffers(*model);
 
     const Csm::csmInt32 offscreen_count = model->GetOffscreenCount();
     const size_t total = static_cast<size_t>(model->GetDrawableCount() + offscreen_count);
@@ -680,6 +837,7 @@ GLuint RendererGL33::GetBoundTexture(int32_t model_texture_index) const {
 }
 
 void RendererGL33::PreDraw() {
+    draw_cache_.Reset();
     glDisable(GL_SCISSOR_TEST);
     glDisable(GL_STENCIL_TEST);
     glDisable(GL_DEPTH_TEST);
@@ -699,10 +857,13 @@ void RendererGL33::BeforeDrawModelRenderTarget() {
     for (auto& rt : model_render_targets_) {
         if (rt.GetWidth() != _modelRenderTargetWidth || rt.GetHeight() != _modelRenderTargetHeight) {
             rt.Create(_modelRenderTargetWidth, _modelRenderTargetHeight, GL_LINEAR, GL_CLAMP_TO_EDGE);
+            draw_cache_.InvalidateTextureUnit0();
         }
     }
     model_render_targets_[0].BeginDraw();
-    glViewport(0, 0, static_cast<GLsizei>(_modelRenderTargetWidth), static_cast<GLsizei>(_modelRenderTargetHeight));
+    glViewport(0, 0,
+               static_cast<GLsizei>(model_render_targets_[0].GetWidth()),
+               static_cast<GLsizei>(model_render_targets_[0].GetHeight()));
     model_render_targets_[0].Clear(0.0f, 0.0f, 0.0f, 0.0f);
 }
 
@@ -718,15 +879,13 @@ void RendererGL33::AfterDrawModelRenderTarget() {
     base_color.G *= base_color.A;
     base_color.B *= base_color.A;
 
-    glUseProgram(g_cache.copy.program);
-    glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, tex);
-    glUniform1i(g_cache.copy.tex0, 0);
+    UseProgram(g_cache.copy.program);
+    UseTexture(0, tex);
     glUniform4f(g_cache.copy.base_color, base_color.R, base_color.G, base_color.B, base_color.A);
-    glDisable(GL_CULL_FACE);
-    glBlendFuncSeparate(GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
-    draw_quad();
-    glUseProgram(0);
+    SetCullEnabled(false);
+    SetBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    UseVao(g_cache.quad_vao);
+    glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_SHORT, nullptr);
 }
 
 void RendererGL33::DoDrawModel() {
@@ -734,12 +893,18 @@ void RendererGL33::DoDrawModel() {
         return;
     }
 
+    UploadFramePositions(*GetModel());
     BeforeDrawModelRenderTarget();
 
     GLint last_fbo = 0;
     GLint last_viewport[4]{0, 0, 0, 0};
     glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &last_fbo);
     glGetIntegerv(GL_VIEWPORT, last_viewport);
+
+    if ((drawable_clip_manager_ && drawable_clip_manager_->ExceedsAtlasCapacity()) ||
+        (offscreen_clip_manager_ && offscreen_clip_manager_->ExceedsAtlasCapacity())) {
+        UseHighPrecisionMask(true);
+    }
 
     if (drawable_clip_manager_ != nullptr) {
         PreDraw();
@@ -748,6 +913,7 @@ void RendererGL33::DoDrawModel() {
             auto& rt = drawable_masks_[static_cast<size_t>(i)];
             if (rt.GetWidth() != static_cast<uint32_t>(sz.X) || rt.GetHeight() != static_cast<uint32_t>(sz.Y)) {
                 rt.Create(static_cast<uint32_t>(sz.X), static_cast<uint32_t>(sz.Y), GL_LINEAR, GL_CLAMP_TO_EDGE);
+                draw_cache_.InvalidateTextureUnit0();
             }
         }
         if (IsUsingHighPrecisionMask()) {
@@ -764,6 +930,7 @@ void RendererGL33::DoDrawModel() {
             auto& rt = offscreen_masks_[static_cast<size_t>(i)];
             if (rt.GetWidth() != static_cast<uint32_t>(sz.X) || rt.GetHeight() != static_cast<uint32_t>(sz.Y)) {
                 rt.Create(static_cast<uint32_t>(sz.X), static_cast<uint32_t>(sz.Y), GL_LINEAR, GL_CLAMP_TO_EDGE);
+                draw_cache_.InvalidateTextureUnit0();
             }
         }
         if (IsUsingHighPrecisionMask()) {
@@ -840,32 +1007,33 @@ void RendererGL33::DrawDrawable(Csm::csmInt32 drawable_index) {
         : nullptr;
 
     if (clip != nullptr && IsUsingHighPrecisionMask() && clip->_isUsing) {
-        GLint prev_vp[4]{0, 0, 0, 0};
-        glGetIntegerv(GL_VIEWPORT, prev_vp);
-        const auto sz = drawable_clip_manager_->GetClippingMaskBufferSize();
-        glViewport(0, 0, static_cast<GLsizei>(sz.X), static_cast<GLsizei>(sz.Y));
-        PreDraw();
-
         RenderTargetGL33* mask_rt = GetDrawableMaskBuffer(clip->_bufferIndex);
-        mask_rt->BeginDraw(current_fbo_);
-        glClearColor(1.0f, 1.0f, 1.0f, 1.0f);
-        glClear(GL_COLOR_BUFFER_BIT);
+        if (mask_rt != nullptr && mask_rt->IsValid()) {
+            mask_rt->BeginDraw(current_fbo_);
+            glViewport(0, 0,
+                       static_cast<GLsizei>(mask_rt->GetWidth()),
+                       static_cast<GLsizei>(mask_rt->GetHeight()));
+            PreDraw();
+            glClearColor(1.0f, 1.0f, 1.0f, 1.0f);
+            glClear(GL_COLOR_BUFFER_BIT);
 
-        for (Csm::csmInt32 i = 0; i < clip->_clippingIdCount; ++i) {
-            const Csm::csmInt32 mask_drawable = clip->_clippingIdList[i];
-            if (GetModel()->GetDrawableVertexCount(mask_drawable) <= 0 ||
-                GetModel()->GetDrawableVertexIndexCount(mask_drawable) <= 0) {
-                continue;
+            for (Csm::csmInt32 i = 0; i < clip->_clippingIdCount; ++i) {
+                const Csm::csmInt32 mask_drawable = clip->_clippingIdList[i];
+                if (GetModel()->GetDrawableVertexCount(mask_drawable) <= 0 ||
+                    GetModel()->GetDrawableVertexIndexCount(mask_drawable) <= 0) {
+                    continue;
+                }
+                IsCulling(GetModel()->GetDrawableCulling(mask_drawable) != 0);
+                SetClippingContextBufferForMask(clip);
+                DrawMeshGL(*GetModel(), mask_drawable);
             }
-            IsCulling(GetModel()->GetDrawableCulling(mask_drawable) != 0);
-            SetClippingContextBufferForMask(clip);
-            DrawMeshGL(*GetModel(), mask_drawable);
-        }
 
-        mask_rt->EndDraw();
-        SetClippingContextBufferForMask(nullptr);
-        glViewport(prev_vp[0], prev_vp[1], prev_vp[2], prev_vp[3]);
-        PreDraw();
+            mask_rt->EndDraw();
+            SetClippingContextBufferForMask(nullptr);
+            PreDraw();
+        } else {
+            clip = nullptr;
+        }
     }
 
     if (clip != nullptr && !clip->_isUsing) {
@@ -912,6 +1080,7 @@ RenderTargetGL33* RendererGL33::AcquireOffscreenBuffer(uint32_t width, uint32_t 
         if (!entry.in_use) {
             if (entry.target.GetWidth() != width || entry.target.GetHeight() != height) {
                 entry.target.Create(width, height, GL_LINEAR, GL_CLAMP_TO_EDGE);
+                draw_cache_.InvalidateTextureUnit0();
             }
             entry.in_use = true;
             return &entry.target;
@@ -920,6 +1089,7 @@ RenderTargetGL33* RendererGL33::AcquireOffscreenBuffer(uint32_t width, uint32_t 
     offscreen_pool_.emplace_back();
     auto& entry = offscreen_pool_.back();
     entry.target.Create(width, height, GL_LINEAR, GL_CLAMP_TO_EDGE);
+    draw_cache_.InvalidateTextureUnit0();
     entry.in_use = true;
     return &entry.target;
 }
@@ -963,7 +1133,7 @@ void RendererGL33::AddOffscreen(Csm::csmInt32 offscreen_index) {
         : model_root_fbo_;
 
     rt->BeginDraw(old_fbo);
-    glViewport(0, 0, static_cast<GLsizei>(_modelRenderTargetWidth), static_cast<GLsizei>(_modelRenderTargetHeight));
+    glViewport(0, 0, static_cast<GLsizei>(rt->GetWidth()), static_cast<GLsizei>(rt->GetHeight()));
     rt->Clear(0.0f, 0.0f, 0.0f, 0.0f);
 
     current_offscreen_ = offscreen;
@@ -977,32 +1147,33 @@ void RendererGL33::DrawOffscreen(OffscreenRenderTargetGL33* current_offscreen) {
         : nullptr;
 
     if (clip != nullptr && IsUsingHighPrecisionMask() && clip->_isUsing) {
-        GLint prev_vp[4]{0, 0, 0, 0};
-        glGetIntegerv(GL_VIEWPORT, prev_vp);
-        const auto sz = offscreen_clip_manager_->GetClippingMaskBufferSize();
-        glViewport(0, 0, static_cast<GLsizei>(sz.X), static_cast<GLsizei>(sz.Y));
-        PreDraw();
-
         RenderTargetGL33* mask_rt = GetOffscreenMaskBuffer(clip->_bufferIndex);
-        mask_rt->BeginDraw(current_fbo_);
-        glClearColor(1.0f, 1.0f, 1.0f, 1.0f);
-        glClear(GL_COLOR_BUFFER_BIT);
+        if (mask_rt != nullptr && mask_rt->IsValid()) {
+            mask_rt->BeginDraw(current_fbo_);
+            glViewport(0, 0,
+                       static_cast<GLsizei>(mask_rt->GetWidth()),
+                       static_cast<GLsizei>(mask_rt->GetHeight()));
+            PreDraw();
+            glClearColor(1.0f, 1.0f, 1.0f, 1.0f);
+            glClear(GL_COLOR_BUFFER_BIT);
 
-        for (Csm::csmInt32 i = 0; i < clip->_clippingIdCount; ++i) {
-            const Csm::csmInt32 mask_drawable = clip->_clippingIdList[i];
-            if (GetModel()->GetDrawableVertexCount(mask_drawable) <= 0 ||
-                GetModel()->GetDrawableVertexIndexCount(mask_drawable) <= 0) {
-                continue;
+            for (Csm::csmInt32 i = 0; i < clip->_clippingIdCount; ++i) {
+                const Csm::csmInt32 mask_drawable = clip->_clippingIdList[i];
+                if (GetModel()->GetDrawableVertexCount(mask_drawable) <= 0 ||
+                    GetModel()->GetDrawableVertexIndexCount(mask_drawable) <= 0) {
+                    continue;
+                }
+                IsCulling(GetModel()->GetDrawableCulling(mask_drawable) != 0);
+                SetClippingContextBufferForMask(clip);
+                DrawMeshGL(*GetModel(), mask_drawable);
             }
-            IsCulling(GetModel()->GetDrawableCulling(mask_drawable) != 0);
-            SetClippingContextBufferForMask(clip);
-            DrawMeshGL(*GetModel(), mask_drawable);
-        }
 
-        mask_rt->EndDraw();
-        SetClippingContextBufferForMask(nullptr);
-        glViewport(prev_vp[0], prev_vp[1], prev_vp[2], prev_vp[3]);
-        PreDraw();
+            mask_rt->EndDraw();
+            SetClippingContextBufferForMask(nullptr);
+            PreDraw();
+        } else {
+            clip = nullptr;
+        }
     }
 
     if (clip != nullptr && !clip->_isUsing) {
@@ -1020,7 +1191,7 @@ void RendererGL33::DrawOffscreenGL(const Csm::CubismModel& model, OffscreenRende
         return;
     }
 
-    set_culling(IsCulling() != 0);
+    SetCullEnabled(IsCulling() != 0);
     src_rt->EndDraw();
     current_offscreen_ = current_offscreen_->GetOldOffscreen();
     current_fbo_ = src_rt->GetOldFbo();
@@ -1044,19 +1215,15 @@ void RendererGL33::DrawOffscreenGL(const Csm::CubismModel& model, OffscreenRende
     }
 
     DrawableProgram& dp = is_blend ? g_cache.blend : g_cache.standard;
-    glUseProgram(dp.program);
-
-    glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, src_rt->GetColorTexture());
-    glUniform1i(dp.tex0, 0);
+    UseProgram(dp.program);
+    UseTexture(0, src_rt->GetColorTexture());
 
     ClippingContextGL33* clip = GetClippingContextBufferForOffscreen();
+    RenderTargetGL33* mask_rt = clip ? GetOffscreenMaskBuffer(clip->_bufferIndex) : nullptr;
     int mask_mode = 0;
-    if (clip != nullptr) {
+    if (clip != nullptr && mask_rt != nullptr && mask_rt->IsValid()) {
         mask_mode = model.GetOffscreenInvertedMask(offscreen_index) ? 2 : 1;
-        glActiveTexture(GL_TEXTURE1);
-        glBindTexture(GL_TEXTURE_2D, GetOffscreenMaskBuffer(clip->_bufferIndex)->GetColorTexture());
-        glUniform1i(dp.tex1, 1);
+        UseTexture(1, mask_rt->GetColorTexture());
         glUniformMatrix4fv(dp.clip_matrix, 1, GL_FALSE, clip->_matrixForDraw.GetArray());
         apply_channel_flag(dp.channel_flag, clip);
     } else {
@@ -1065,20 +1232,30 @@ void RendererGL33::DrawOffscreenGL(const Csm::CubismModel& model, OffscreenRende
         glUniformMatrix4fv(dp.clip_matrix, 1, GL_FALSE, ident.GetArray());
     }
     glUniform1i(dp.mask_mode, mask_mode);
-    glUniform1i(dp.is_premultiplied, 1);
-    glUniform1f(dp.flip_v, 0.0f);
+
+    int& cached_premul = is_blend ? draw_cache_.blend_premultiplied : draw_cache_.std_premultiplied;
+    int& cached_flip_v = is_blend ? draw_cache_.blend_flip_v : draw_cache_.std_flip_v;
+    int& cached_mat = is_blend ? draw_cache_.blend_matrix_mode : draw_cache_.std_matrix_mode;
+    if (cached_premul != 1) {
+        glUniform1i(dp.is_premultiplied, 1);
+        cached_premul = 1;
+    }
+    if (cached_flip_v != 0) {
+        glUniform1f(dp.flip_v, 0.0f);
+        cached_flip_v = 0;
+    }
+    if (cached_mat != 2) {
+        Csm::CubismMatrix44 ident;
+        ident.LoadIdentity();
+        glUniformMatrix4fv(dp.matrix, 1, GL_FALSE, ident.GetArray());
+        cached_mat = 2;
+    }
 
     if (is_blend) {
-        glActiveTexture(GL_TEXTURE2);
-        glBindTexture(GL_TEXTURE_2D, blend_tex);
-        glUniform1i(dp.blend_tex, 2);
+        UseTexture(2, blend_tex);
         glUniform1i(dp.color_blend_mode, color_blend_shader_mode);
         glUniform1i(dp.alpha_blend_mode, blend_mode.GetAlphaBlendType());
     }
-
-    Csm::CubismMatrix44 ident;
-    ident.LoadIdentity();
-    glUniformMatrix4fv(dp.matrix, 1, GL_FALSE, ident.GetArray());
 
     const float opacity = model.GetOffscreenOpacity(offscreen_index);
     const auto& override_colors = model.GetOverrideMultiplyAndScreenColor();
@@ -1088,8 +1265,9 @@ void RendererGL33::DrawOffscreenGL(const Csm::CubismModel& model, OffscreenRende
     glUniform4f(dp.multiply_color, mul.R, mul.G, mul.B, mul.A);
     glUniform4f(dp.screen_color, scr.R, scr.G, scr.B, scr.A);
 
-    glBlendFuncSeparate(src_c, dst_c, src_a, dst_a);
-    draw_quad();
+    SetBlendFunc(src_c, dst_c, src_a, dst_a);
+    UseVao(g_cache.quad_vao);
+    glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_SHORT, nullptr);
 
     // Release offscreen pooled RT back to pool.
     for (auto& entry : offscreen_pool_) {
@@ -1099,39 +1277,34 @@ void RendererGL33::DrawOffscreenGL(const Csm::CubismModel& model, OffscreenRende
         }
     }
     offscreen->ClearRenderTarget();
-    glUseProgram(0);
     SetClippingContextBufferForOffscreen(nullptr);
     SetClippingContextBufferForMask(nullptr);
 }
 
 void RendererGL33::DrawMeshGL(const Csm::CubismModel& model, Csm::csmInt32 index) {
+    if (index < 0 || static_cast<size_t>(index) >= mesh_slices_.size() || mesh_vao_ == 0) {
+        return;
+    }
+    const auto& slice = mesh_slices_[static_cast<size_t>(index)];
+    if (slice.vertex_count <= 0 || slice.index_count <= 0) {
+        return;
+    }
+
     const GLuint tex = GetBoundTexture(model.GetDrawableTextureIndex(index));
     if (tex == 0) {
         return;
     }
 
-    const int32_t vertex_count = model.GetDrawableVertexCount(index);
-    const int32_t index_count = model.GetDrawableVertexIndexCount(index);
-    if (vertex_count <= 0 || index_count <= 0) {
-        return;
-    }
-
-    const float* vertices = model.GetDrawableVertices(index);
-    if (vertex_hook_.callback && vertex_hook_.drawable_index == index) {
-        vertices = vertex_hook_.callback(vertex_hook_.user_data, index, vertices, vertex_count);
-    }
-    const float* uvs = reinterpret_cast<const float*>(model.GetDrawableVertexUvs(index));
-    const uint16_t* indices = model.GetDrawableVertexIndices(index);
-
-    set_culling(IsCulling() != 0);
+    SetCullEnabled(IsCulling() != 0);
 
     if (IsGeneratingMask()) {
         ClippingContextGL33* mask_clip = GetClippingContextBufferForMask();
-        glUseProgram(g_cache.setup_mask.program);
-
-        glActiveTexture(GL_TEXTURE0);
-        glBindTexture(GL_TEXTURE_2D, tex);
-        glUniform1i(g_cache.setup_mask.tex0, 0);
+        if (!mask_clip) {
+            SetClippingContextBufferForDrawable(nullptr);
+            return;
+        }
+        UseProgram(g_cache.setup_mask.program);
+        UseTexture(0, tex);
 
         apply_channel_flag(g_cache.setup_mask.channel_flag, mask_clip);
         glUniformMatrix4fv(g_cache.setup_mask.clip_matrix, 1, GL_FALSE, mask_clip->_matrixForMask.GetArray());
@@ -1143,10 +1316,12 @@ void RendererGL33::DrawMeshGL(const Csm::CubismModel& model, Csm::csmInt32 index
                     rect->GetRight() * 2.0f - 1.0f,
                     rect->GetBottom() * 2.0f - 1.0f);
 
-        glBlendFuncSeparate(GL_ZERO, GL_ONE_MINUS_SRC_COLOR, GL_ZERO, GL_ONE_MINUS_SRC_ALPHA);
-        draw_dynamic_mesh(vertices, uvs, vertex_count, indices, index_count);
+        SetBlendFunc(GL_ZERO, GL_ONE_MINUS_SRC_COLOR, GL_ZERO, GL_ONE_MINUS_SRC_ALPHA);
+        UseVao(mesh_vao_);
+        glDrawElementsBaseVertex(
+            GL_TRIANGLES, slice.index_count, GL_UNSIGNED_SHORT,
+            reinterpret_cast<const void*>(slice.index_offset_bytes), slice.base_vertex);
 
-        glUseProgram(0);
         SetClippingContextBufferForDrawable(nullptr);
         SetClippingContextBufferForMask(nullptr);
         return;
@@ -1170,19 +1345,15 @@ void RendererGL33::DrawMeshGL(const Csm::CubismModel& model, Csm::csmInt32 index
     }
 
     DrawableProgram& dp = is_blend ? g_cache.blend : g_cache.standard;
-    glUseProgram(dp.program);
-
-    glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, tex);
-    glUniform1i(dp.tex0, 0);
+    UseProgram(dp.program);
+    UseTexture(0, tex);
 
     ClippingContextGL33* clip = GetClippingContextBufferForDrawable();
+    RenderTargetGL33* mask_rt = clip ? GetDrawableMaskBuffer(clip->_bufferIndex) : nullptr;
     int mask_mode = 0;
-    if (clip != nullptr) {
+    if (clip != nullptr && mask_rt != nullptr && mask_rt->IsValid()) {
         mask_mode = model.GetDrawableInvertedMask(index) ? 2 : 1;
-        glActiveTexture(GL_TEXTURE1);
-        glBindTexture(GL_TEXTURE_2D, GetDrawableMaskBuffer(clip->_bufferIndex)->GetColorTexture());
-        glUniform1i(dp.tex1, 1);
+        UseTexture(1, mask_rt->GetColorTexture());
         glUniformMatrix4fv(dp.clip_matrix, 1, GL_FALSE, clip->_matrixForDraw.GetArray());
         apply_channel_flag(dp.channel_flag, clip);
     } else {
@@ -1192,17 +1363,29 @@ void RendererGL33::DrawMeshGL(const Csm::CubismModel& model, Csm::csmInt32 index
     }
 
     if (is_blend) {
-        glActiveTexture(GL_TEXTURE2);
-        glBindTexture(GL_TEXTURE_2D, blend_tex);
-        glUniform1i(dp.blend_tex, 2);
+        UseTexture(2, blend_tex);
         glUniform1i(dp.color_blend_mode, color_blend_shader_mode);
         glUniform1i(dp.alpha_blend_mode, blend_mode.GetAlphaBlendType());
     }
 
     glUniform1i(dp.mask_mode, mask_mode);
-    glUniform1i(dp.is_premultiplied, IsPremultipliedAlpha() ? 1 : 0);
-    glUniform1f(dp.flip_v, 1.0f);
-    glUniformMatrix4fv(dp.matrix, 1, GL_FALSE, GetMvpMatrix().GetArray());
+
+    const int premul = IsPremultipliedAlpha() ? 1 : 0;
+    int& cached_premul = is_blend ? draw_cache_.blend_premultiplied : draw_cache_.std_premultiplied;
+    int& cached_flip_v = is_blend ? draw_cache_.blend_flip_v : draw_cache_.std_flip_v;
+    int& cached_mat = is_blend ? draw_cache_.blend_matrix_mode : draw_cache_.std_matrix_mode;
+    if (cached_premul != premul) {
+        glUniform1i(dp.is_premultiplied, premul);
+        cached_premul = premul;
+    }
+    if (cached_flip_v != 1) {
+        glUniform1f(dp.flip_v, 1.0f);
+        cached_flip_v = 1;
+    }
+    if (cached_mat != 1) {
+        glUniformMatrix4fv(dp.matrix, 1, GL_FALSE, GetMvpMatrix().GetArray());
+        cached_mat = 1;
+    }
 
     CubismTextureColor base_color;
     if (model.IsBlendModeEnabled()) {
@@ -1224,19 +1407,27 @@ void RendererGL33::DrawMeshGL(const Csm::CubismModel& model, Csm::csmInt32 index
     glUniform4f(dp.multiply_color, mul.R, mul.G, mul.B, mul.A);
     glUniform4f(dp.screen_color, scr.R, scr.G, scr.B, scr.A);
 
-    glBlendFuncSeparate(src_c, dst_c, src_a, dst_a);
-    draw_dynamic_mesh(vertices, uvs, vertex_count, indices, index_count);
+    SetBlendFunc(src_c, dst_c, src_a, dst_a);
+    UseVao(mesh_vao_);
+    glDrawElementsBaseVertex(
+        GL_TRIANGLES, slice.index_count, GL_UNSIGNED_SHORT,
+        reinterpret_cast<const void*>(slice.index_offset_bytes), slice.base_vertex);
 
-    glUseProgram(0);
     SetClippingContextBufferForDrawable(nullptr);
     SetClippingContextBufferForMask(nullptr);
 }
 
 RenderTargetGL33* RendererGL33::GetDrawableMaskBuffer(Csm::csmInt32 index) {
+    if (index < 0 || static_cast<size_t>(index) >= drawable_masks_.size()) {
+        return nullptr;
+    }
     return &drawable_masks_[static_cast<size_t>(index)];
 }
 
 RenderTargetGL33* RendererGL33::GetOffscreenMaskBuffer(Csm::csmInt32 index) {
+    if (index < 0 || static_cast<size_t>(index) >= offscreen_masks_.size()) {
+        return nullptr;
+    }
     return &offscreen_masks_[static_cast<size_t>(index)];
 }
 

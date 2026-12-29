@@ -6,6 +6,8 @@ import com.mojang.blaze3d.systems.RenderSystem;
 import java.io.IOException;
 import java.lang.foreign.MemorySegment;
 import java.nio.file.Path;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
@@ -13,6 +15,9 @@ import net.minecraft.client.renderer.RenderPipelines;
 
 final class NativeLive2DInstance implements AutoCloseable {
     private static final int GL_TEXTURE0 = 33984;
+    private static final long RENDER_ERROR_LOG_INTERVAL_NANOS = 5_000_000_000L;
+    private static final ConcurrentHashMap<String, CopyOnWriteArrayList<Consumer<Live2DModelMetrics.AspectRatios>>>
+        IN_FLIGHT_PROBES = new ConcurrentHashMap<>();
 
     private enum LoadState { LOADING, READY, FAILED }
 
@@ -30,38 +35,42 @@ final class NativeLive2DInstance implements AutoCloseable {
     private boolean renderedOnce;
     private boolean animating = true;
     private long lastRenderNanos;
+    private long lastRenderErrorLogNanos;
 
     NativeLive2DInstance(ModelSource source, Live2DSettings settings) {
         this.settings = settings;
-        Fl2dNative api = NativeRuntime.api();
-        Thread.ofVirtual().name("FancyL2D Model loader").start(() -> loadAsync(api, source));
+        Thread.ofVirtual().name("FancyL2D Model loader").start(() -> loadAsync(source));
     }
 
-    private void loadAsync(Fl2dNative api, ModelSource source) {
-        try {
-            Path modelDir = source.resolveDirectoryForNative();
-            MemorySegment created = api.createModel(modelDir, source.fileName());
-            if (created.equals(MemorySegment.NULL)) {
-                FancyL2D.LOGGER.warn("Could not load Live2D model {} ({}): {}",
-                    settings.model(), source.fileName(), api.lastError());
+    private void loadAsync(ModelSource source) {
+        try (NativeRuntime.NativeLease lease = NativeRuntime.acquireLease()) {
+            if (lease == null) {
                 loadState = LoadState.FAILED;
                 return;
             }
-            float canvasAspect = api.getAspectRatio(created, false);
-            float croppedAspect = api.getAspectRatio(created, true);
+            Path modelDir = source.resolveDirectoryForNative();
+            MemorySegment created = lease.api().createModel(modelDir, source.fileName());
+            if (created.equals(MemorySegment.NULL)) {
+                FancyL2D.LOGGER.warn("Could not load Live2D model {} ({}): {}",
+                    settings.model(), source.fileName(), lease.api().lastError());
+                loadState = LoadState.FAILED;
+                return;
+            }
+            float canvasAspect = lease.api().getAspectRatio(created, false);
+            float croppedAspect = lease.api().getAspectRatio(created, true);
             Live2DModelMetrics.record(settings.model(), canvasAspect, croppedAspect);
             boolean shouldDestroy = false;
             synchronized (lifecycleLock) {
                 if (closed) {
                     shouldDestroy = true;
                 } else {
-                    api.setConfig(created, this.settings);
+                    lease.api().setConfig(created, this.settings);
                     handle = created;
                     loadState = LoadState.READY;
                 }
             }
             if (shouldDestroy) {
-                Minecraft.getInstance().execute(() -> destroyHandleSafely(created));
+                NativeRuntime.enqueueDestroy(created);
             }
         } catch (IOException | RuntimeException | LinkageError failure) {
             FancyL2D.LOGGER.warn("Could not prepare Live2D model {}", settings.model(), failure);
@@ -78,45 +87,74 @@ final class NativeLive2DInstance implements AutoCloseable {
     }
 
     void updateSettings(Live2DSettings updated) {
-        MemorySegment h;
-        synchronized (lifecycleLock) {
-            this.settings = updated;
-            h = closed ? MemorySegment.NULL : handle;
+        boolean updatedNative = false;
+        try (NativeRuntime.NativeLease lease = NativeRuntime.acquireLease()) {
+            synchronized (lifecycleLock) {
+                this.settings = updated;
+                if (!closed && !handle.equals(MemorySegment.NULL) && lease != null) {
+                    lease.api().setConfig(handle, updated);
+                    updatedNative = true;
+                }
+            }
         }
-        if (!h.equals(MemorySegment.NULL) && NativeRuntime.isReady()) {
-            NativeRuntime.api().setConfig(h, updated);
+        if (updatedNative) {
             forceRedraw = true;
         }
     }
 
     static void probeAspectRatiosAsync(String modelId, Consumer<Live2DModelMetrics.AspectRatios> onReady) {
-        var existing = Live2DModelMetrics.cached(modelId);
+        if (modelId == null || modelId.isBlank()) return;
+        String normalizedId = ModelSource.normalizeId(modelId);
+        var existing = Live2DModelMetrics.cached(normalizedId);
         if (existing != null) {
-            onReady.accept(existing);
+            if (onReady != null) onReady.accept(existing);
             return;
         }
-        if (!NativeRuntime.isReady() || modelId == null || modelId.isBlank()) return;
-        Fl2dNative api = NativeRuntime.api();
+        if (!NativeRuntime.isReady()) return;
+
+        var callbacks = new CopyOnWriteArrayList<Consumer<Live2DModelMetrics.AspectRatios>>();
+        if (onReady != null) callbacks.add(onReady);
+        var active = IN_FLIGHT_PROBES.putIfAbsent(normalizedId, callbacks);
+        if (active != null) {
+            if (onReady != null) {
+                active.add(onReady);
+                var resolved = Live2DModelMetrics.cached(normalizedId);
+                if (resolved != null && active.remove(onReady)) {
+                    onReady.accept(resolved);
+                }
+            }
+            return;
+        }
+
         Thread.ofVirtual().name("FancyL2D Metrics probe").start(() -> {
-            try {
-                var source = ModelSource.resolve(Live2DPaths.modelsDir(), modelId);
+            Live2DModelMetrics.AspectRatios resolved = null;
+            try (NativeRuntime.NativeLease lease = NativeRuntime.acquireLease()) {
+                if (lease == null) return;
+                var source = ModelSource.resolve(Live2DPaths.modelsDir(), normalizedId);
                 Path modelDir = source.resolveDirectoryForNative();
-                MemorySegment created = api.createModel(modelDir, source.fileName());
-                if (created.equals(MemorySegment.NULL)) {
+                Live2DModelMetrics.AspectRatios probed = lease.api().probeAspectRatio(modelDir, source.fileName());
+                if (probed == null) {
                     FancyL2D.LOGGER.warn("Could not probe aspect ratio for {} ({}): {}",
-                        modelId, source.fileName(), api.lastError());
+                        normalizedId, source.fileName(), lease.api().lastError());
                     return;
                 }
-                float canvasAspect = api.getAspectRatio(created, false);
-                float croppedAspect = api.getAspectRatio(created, true);
-                Live2DModelMetrics.record(modelId, canvasAspect, croppedAspect);
-                Minecraft.getInstance().execute(() -> {
-                    destroyHandleSafely(created);
-                    var resolved = Live2DModelMetrics.cached(modelId);
-                    if (resolved != null) onReady.accept(resolved);
-                });
+                Live2DModelMetrics.record(normalizedId, probed.canvas(), probed.cropped());
+                resolved = Live2DModelMetrics.cached(normalizedId);
             } catch (IOException | RuntimeException | LinkageError failure) {
-                FancyL2D.LOGGER.warn("Could not probe Live2D model metrics for {}", modelId, failure);
+                FancyL2D.LOGGER.warn("Could not probe Live2D model metrics for {}", normalizedId, failure);
+            } finally {
+                var waiters = IN_FLIGHT_PROBES.remove(normalizedId);
+                if (resolved != null && waiters != null && !waiters.isEmpty()) {
+                    var result = resolved;
+                    Minecraft mc = Minecraft.getInstance();
+                    if (mc != null) {
+                        mc.execute(() -> {
+                            for (var cb : waiters) {
+                                if (cb != null) cb.accept(result);
+                            }
+                        });
+                    }
+                }
             }
         });
     }
@@ -129,89 +167,121 @@ final class NativeLive2DInstance implements AutoCloseable {
     }
 
     void startEntrance(int fromX, int fromY, int durationMs) {
-        MemorySegment h = currentHandle();
-        if (h.equals(MemorySegment.NULL) || !NativeRuntime.isReady()) return;
-        NativeRuntime.api().startEntrance(h, fromX, fromY, durationMs);
+        try (NativeRuntime.NativeLease lease = NativeRuntime.acquireLease()) {
+            if (lease == null) return;
+            synchronized (lifecycleLock) {
+                if (closed || handle.equals(MemorySegment.NULL)) return;
+                lease.api().startEntrance(handle, fromX, fromY, durationMs);
+            }
+        }
     }
 
     void setDragging(float x, float y) {
-        MemorySegment h = currentHandle();
-        if (h.equals(MemorySegment.NULL) || !NativeRuntime.isReady()) return;
-        NativeRuntime.api().setDragging(h, x, y);
+        try (NativeRuntime.NativeLease lease = NativeRuntime.acquireLease()) {
+            if (lease == null) return;
+            synchronized (lifecycleLock) {
+                if (closed || handle.equals(MemorySegment.NULL)) return;
+                lease.api().setDragging(handle, x, y);
+            }
+        }
     }
 
     boolean onTap(float x, float y) {
-        MemorySegment h = currentHandle();
-        if (h.equals(MemorySegment.NULL) || !NativeRuntime.isReady()) return false;
-        return NativeRuntime.api().onTap(h, x, y);
+        try (NativeRuntime.NativeLease lease = NativeRuntime.acquireLease()) {
+            if (lease == null) return false;
+            synchronized (lifecycleLock) {
+                if (closed || handle.equals(MemorySegment.NULL)) return false;
+                return lease.api().onTap(handle, x, y);
+            }
+        }
     }
 
     boolean renderAndDraw(GuiGraphicsExtractor graphics, int x, int y, int width, int height,
                           int surfaceWidth, int surfaceHeight, float opacity) {
         RenderSystem.assertOnRenderThread();
-        MemorySegment h = currentHandle();
-        if (!ready() || h.equals(MemorySegment.NULL) || !NativeRuntime.isReady()) {
-            return false;
-        }
+        NativeRuntime.drainPendingDestroys();
         if (surfaceWidth <= 0 || surfaceHeight <= 0 || width <= 0 || height <= 0) {
             return false;
         }
 
-        Fl2dNative api = NativeRuntime.api();
-        if (gpuTexture == null) {
-            gpuTexture = new NativeGpuTexture();
-        }
-
-        if (surfaceWidth != fboWidth || surfaceHeight != fboHeight || !gpuTexture.isReady()) {
-            int texId = api.resizeFbo(h, surfaceWidth, surfaceHeight);
-            if (texId == 0) {
-                FancyL2D.LOGGER.warn("fl2d_resize_fbo failed for {}: {}", settings.model(), api.lastError());
-                loadState = LoadState.FAILED;
+        try (NativeRuntime.NativeLease lease = NativeRuntime.acquireLease()) {
+            if (lease == null) return false;
+            MemorySegment h = currentHandle();
+            if (!ready() || h.equals(MemorySegment.NULL)) {
                 return false;
             }
-            // Invalidate Blaze3D's texture binding cache in case the driver recycled the GL texture ID.
-            GlStateManager._activeTexture(GL_TEXTURE0);
-            GlStateManager._bindTexture(0);
-            gpuTexture.wrap(texId, surfaceWidth, surfaceHeight);
-            fboWidth = surfaceWidth;
-            fboHeight = surfaceHeight;
-            renderedOnce = false;
-        }
 
-        Live2DSettings currentSettings = this.settings;
-        long now = System.nanoTime();
-        boolean redrawNow = forceRedraw;
-        boolean frameDue = !renderedOnce || redrawNow
-            || (animating && (currentSettings.fps() <= 0
-                || now - lastRenderNanos >= 1_000_000_000L / Math.max(15, currentSettings.fps())));
-        if (frameDue) {
-            forceRedraw = false;
-            float dt = renderedOnce
-                ? (float) Math.clamp((now - lastRenderNanos) / 1_000_000_000.0, 0.0, 0.1)
-                : 0.0f;
-            lastRenderNanos = now;
-            api.update(h, dt);
-            api.render(h);
-            renderedOnce = true;
-        }
+            Fl2dNative api = lease.api();
+            if (gpuTexture == null) {
+                gpuTexture = new NativeGpuTexture();
+            }
 
-        int alpha = Math.round(Math.clamp(opacity, 0.0f, 1.0f) * 255.0f);
-        if (alpha <= 0) {
+            if (surfaceWidth != fboWidth || surfaceHeight != fboHeight || !gpuTexture.isReady()) {
+                int texId = api.resizeFbo(h, surfaceWidth, surfaceHeight);
+                if (texId == 0) {
+                    FancyL2D.LOGGER.warn("fl2d_resize_fbo failed for {}: {}", settings.model(), api.lastError());
+                    loadState = LoadState.FAILED;
+                    return false;
+                }
+                // Invalidate Blaze3D's texture binding cache in case the driver recycled the GL texture ID.
+                GlStateManager._activeTexture(GL_TEXTURE0);
+                GlStateManager._bindTexture(0);
+                gpuTexture.wrap(texId, surfaceWidth, surfaceHeight);
+                fboWidth = surfaceWidth;
+                fboHeight = surfaceHeight;
+                renderedOnce = false;
+            }
+
+            Live2DSettings currentSettings = this.settings;
+            long now = System.nanoTime();
+            boolean redrawNow = forceRedraw;
+            boolean frameDue = !renderedOnce || redrawNow
+                || (animating && (currentSettings.fps() <= 0
+                    || now - lastRenderNanos >= 1_000_000_000L / Math.max(15, currentSettings.fps())));
+            if (frameDue) {
+                forceRedraw = false;
+                float dt = renderedOnce
+                    ? (float) Math.clamp((now - lastRenderNanos) / 1_000_000_000.0, 0.0, 0.1)
+                    : 0.0f;
+                lastRenderNanos = now;
+                api.update(h, dt);
+                int renderRc = api.render(h);
+                if (renderRc > 0) {
+                    // Progressive texture upload is still in progress; retry next frame.
+                    return false;
+                }
+                if (renderRc < 0) {
+                    if (now - lastRenderErrorLogNanos >= RENDER_ERROR_LOG_INTERVAL_NANOS) {
+                        lastRenderErrorLogNanos = now;
+                        FancyL2D.LOGGER.warn("fl2d_render failed for {} (code {}): {}",
+                            currentSettings.model(), renderRc, api.lastError());
+                    }
+                    if (!renderedOnce) {
+                        return false;
+                    }
+                } else {
+                    renderedOnce = true;
+                }
+            }
+
+            int alpha = Math.round(Math.clamp(opacity, 0.0f, 1.0f) * 255.0f);
+            if (alpha <= 0) {
+                return true;
+            }
+            int color = (alpha << 24) | (alpha << 16) | (alpha << 8) | alpha;
+            // Flip V from OpenGL bottom-up coordinates to GUI top-down coordinates.
+            graphics.blit(
+                RenderPipelines.GUI_TEXTURED_PREMULTIPLIED_ALPHA,
+                gpuTexture.identifier(),
+                x, y,
+                0.0f, (float) fboHeight,
+                width, height,
+                fboWidth, -fboHeight,
+                fboWidth, fboHeight,
+                color
+            );
             return true;
         }
-        int color = (alpha << 24) | (alpha << 16) | (alpha << 8) | alpha;
-        // Flip V from OpenGL bottom-up coordinates to GUI top-down coordinates.
-        graphics.blit(
-            RenderPipelines.GUI_TEXTURED_PREMULTIPLIED_ALPHA,
-            gpuTexture.identifier(),
-            x, y,
-            0.0f, (float) fboHeight,
-            width, height,
-            fboWidth, -fboHeight,
-            fboWidth, fboHeight,
-            color
-        );
-        return true;
     }
 
     private MemorySegment currentHandle() {
@@ -221,13 +291,16 @@ final class NativeLive2DInstance implements AutoCloseable {
     }
 
     private static void destroyHandleSafely(MemorySegment h) {
-        if (h.equals(MemorySegment.NULL) || !NativeRuntime.isReady()) return;
+        if (h == null || h.equals(MemorySegment.NULL)) return;
         if (RenderSystem.isOnRenderThread()) {
-            NativeRuntime.api().destroyModel(h);
-            GlStateManager._activeTexture(GL_TEXTURE0);
-            GlStateManager._bindTexture(0);
+            try (NativeRuntime.NativeLease lease = NativeRuntime.acquireLease()) {
+                if (lease == null) return;
+                lease.api().destroyModel(h);
+                GlStateManager._activeTexture(GL_TEXTURE0);
+                GlStateManager._bindTexture(0);
+            }
         } else {
-            Minecraft.getInstance().execute(() -> destroyHandleSafely(h));
+            NativeRuntime.enqueueDestroy(h);
         }
     }
 
