@@ -1,7 +1,7 @@
 # FancyL2D
 
 ![banner](./web/FancyL2D_banner.png)
-[[https://cf.way2muchnoise.eu/versions/1831712.svg]](https://www.curseforge.com/minecraft/mc-mods/fancylive2d)
+[![https://cf.way2muchnoise.eu/versions/1831712.svg]](https://www.curseforge.com/minecraft/mc-mods/fancylive2d)
 
 为 FancyMenu 添加一个客户端 **Live2D 模型**元素。目标：Minecraft 26.1.2 / NeoForge 26.1.2.130 / Java 25。
 
