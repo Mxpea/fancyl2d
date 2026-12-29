@@ -6,6 +6,9 @@
   <a href="https://www.curseforge.com/minecraft/mc-mods/fancylive2d">
     <img alt="Available on CurseForge" height="56" src="https://cdn.jsdelivr.net/npm/@intergrav/devins-badges@3/assets/cozy/available/curseforge_vector.svg" />
   </a>
+  <a href="https://github.com/Mxpea/fancyl2d">
+  <img alt="github" height="56" src="https://cdn.jsdelivr.net/npm/@intergrav/devins-badges@3/assets/cozy/available/github_vector.svg">
+  </a>
 </p>
 
 为 FancyMenu 添加一个客户端 **Live2D 模型**元素。MC版本：26.1.2 neoforge
