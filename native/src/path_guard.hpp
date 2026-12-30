@@ -24,4 +24,12 @@ bool read_file_bytes(
     std::vector<uint8_t>& out,
     std::string& err);
 
+std::vector<uint8_t> normalize_json_for_cubism(const std::vector<uint8_t>& input);
+
+bool read_cubism_json_bytes(
+    const std::filesystem::path& path,
+    size_t max_bytes,
+    std::vector<uint8_t>& out,
+    std::string& err);
+
 } // namespace fl2d

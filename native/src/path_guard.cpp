@@ -211,4 +211,268 @@ bool read_file_bytes(
     return true;
 }
 
+namespace {
+
+int hex_value(uint8_t c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return 10 + (c - 'a');
+    if (c >= 'A' && c <= 'F') return 10 + (c - 'A');
+    return -1;
+}
+
+bool parse_hex4(const std::vector<uint8_t>& input, size_t pos, uint32_t& out) {
+    if (pos + 4 > input.size()) return false;
+    uint32_t val = 0;
+    for (size_t k = 0; k < 4; ++k) {
+        const int h = hex_value(input[pos + k]);
+        if (h < 0) return false;
+        val = (val << 4) | static_cast<uint32_t>(h);
+    }
+    out = val;
+    return true;
+}
+
+void append_json_codepoint(std::vector<uint8_t>& out, uint32_t cp) {
+    if (cp == '"') {
+        out.push_back('\\');
+        out.push_back('"');
+    } else if (cp == '\\') {
+        out.push_back('\\');
+        out.push_back('\\');
+    } else if (cp == '\b') {
+        out.push_back('\\');
+        out.push_back('b');
+    } else if (cp == '\f') {
+        out.push_back('\\');
+        out.push_back('f');
+    } else if (cp == '\n') {
+        out.push_back('\\');
+        out.push_back('n');
+    } else if (cp == '\r') {
+        out.push_back('\\');
+        out.push_back('r');
+    } else if (cp == '\t') {
+        out.push_back('\\');
+        out.push_back('t');
+    } else if (cp < 0x20u) {
+        out.push_back(' ');
+    } else if (cp <= 0x7Fu) {
+        out.push_back(static_cast<uint8_t>(cp));
+    } else if (cp <= 0x7FFu) {
+        out.push_back(static_cast<uint8_t>(0xC0u | (cp >> 6)));
+        out.push_back(static_cast<uint8_t>(0x80u | (cp & 0x3Fu)));
+    } else if (cp <= 0xFFFFu) {
+        out.push_back(static_cast<uint8_t>(0xE0u | (cp >> 12)));
+        out.push_back(static_cast<uint8_t>(0x80u | ((cp >> 6) & 0x3Fu)));
+        out.push_back(static_cast<uint8_t>(0x80u | (cp & 0x3Fu)));
+    } else if (cp <= 0x10FFFFu) {
+        out.push_back(static_cast<uint8_t>(0xF0u | (cp >> 18)));
+        out.push_back(static_cast<uint8_t>(0x80u | ((cp >> 12) & 0x3Fu)));
+        out.push_back(static_cast<uint8_t>(0x80u | ((cp >> 6) & 0x3Fu)));
+        out.push_back(static_cast<uint8_t>(0x80u | (cp & 0x3Fu)));
+    }
+}
+
+void append_normalized_number(std::vector<uint8_t>& out, std::string_view num) {
+    const bool has_exp = (num.find('e') != std::string_view::npos || num.find('E') != std::string_view::npos);
+    if (!has_exp) {
+        out.insert(out.end(), num.begin(), num.end());
+        return;
+    }
+
+    size_t idx = 0;
+    bool negative = false;
+    if (idx < num.size() && num[idx] == '-') {
+        negative = true;
+        ++idx;
+    }
+
+    std::string digits;
+    digits.reserve(num.size());
+    bool seen_dot = false;
+    int frac_digits = 0;
+    while (idx < num.size() && num[idx] != 'e' && num[idx] != 'E') {
+        const char ch = num[idx++];
+        if (ch == '.') {
+            seen_dot = true;
+        } else if (ch >= '0' && ch <= '9') {
+            digits.push_back(ch);
+            if (seen_dot) {
+                ++frac_digits;
+            }
+        }
+    }
+
+    int exp = 0;
+    if (idx < num.size() && (num[idx] == 'e' || num[idx] == 'E')) {
+        ++idx;
+        bool exp_neg = false;
+        if (idx < num.size() && (num[idx] == '-' || num[idx] == '+')) {
+            exp_neg = (num[idx] == '-');
+            ++idx;
+        }
+        while (idx < num.size() && num[idx] >= '0' && num[idx] <= '9') {
+            if (exp < 1000) {
+                exp = exp * 10 + (num[idx] - '0');
+            }
+            ++idx;
+        }
+        if (exp_neg) {
+            exp = -exp;
+        }
+    }
+
+    const size_t first_nonzero = digits.find_first_not_of('0');
+    if (first_nonzero == std::string::npos) {
+        out.push_back('0');
+        return;
+    }
+    digits.erase(0, first_nonzero);
+
+    const int shift = exp - frac_digits;
+    if (shift >= 0) {
+        if (negative) out.push_back('-');
+        out.insert(out.end(), digits.begin(), digits.end());
+        const int zeros = std::min(shift, 64);
+        out.insert(out.end(), static_cast<size_t>(zeros), '0');
+        return;
+    }
+
+    const int int_len = static_cast<int>(digits.size()) + shift;
+    if (int_len > 0) {
+        std::string frac = digits.substr(static_cast<size_t>(int_len));
+        while (!frac.empty() && frac.back() == '0') {
+            frac.pop_back();
+        }
+        if (negative) out.push_back('-');
+        out.insert(out.end(), digits.begin(), digits.begin() + int_len);
+        if (!frac.empty()) {
+            out.push_back('.');
+            out.insert(out.end(), frac.begin(), frac.end());
+        }
+        return;
+    }
+
+    const int lead_zeros = -int_len;
+    if (lead_zeros >= 12) {
+        out.push_back('0');
+        return;
+    }
+    while (!digits.empty() && digits.back() == '0') {
+        digits.pop_back();
+    }
+    if (digits.empty()) {
+        out.push_back('0');
+        return;
+    }
+    if (negative) out.push_back('-');
+    out.push_back('0');
+    out.push_back('.');
+    out.insert(out.end(), static_cast<size_t>(lead_zeros), '0');
+    out.insert(out.end(), digits.begin(), digits.end());
+}
+
+} // namespace
+
+// CubismNativeFramework's CubismJson::ParseNumeric only accepts '\n' or ',' after numbers,
+// rejects spaces/'}'/']', scientific notation, and \uXXXX escapes, and does not strip UTF-8 BOM.
+std::vector<uint8_t> normalize_json_for_cubism(const std::vector<uint8_t>& input) {
+    size_t i = 0;
+    if (input.size() >= 3 && input[0] == 0xEF && input[1] == 0xBB && input[2] == 0xBF) {
+        i = 3;
+    }
+
+    std::vector<uint8_t> out;
+    out.reserve(input.size() + input.size() / 8 + 16);
+
+    while (i < input.size()) {
+        const uint8_t c = input[i];
+        if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
+            ++i;
+            continue;
+        }
+        if (c == '"') {
+            out.push_back('"');
+            ++i;
+            while (i < input.size()) {
+                const uint8_t sc = input[i++];
+                if (sc == '"') {
+                    out.push_back('"');
+                    break;
+                }
+                if (sc == '\\' && i < input.size()) {
+                    const uint8_t esc = input[i++];
+                    if (esc == 'u') {
+                        uint32_t cp = 0;
+                        if (parse_hex4(input, i, cp)) {
+                            i += 4;
+                            if (cp >= 0xD800u && cp <= 0xDBFFu &&
+                                i + 6 <= input.size() && input[i] == '\\' && input[i + 1] == 'u') {
+                                uint32_t low = 0;
+                                if (parse_hex4(input, i + 2, low) && low >= 0xDC00u && low <= 0xDFFFu) {
+                                    cp = 0x10000u + (((cp - 0xD800u) << 10) | (low - 0xDC00u));
+                                    i += 6;
+                                }
+                            }
+                            append_json_codepoint(out, cp);
+                            continue;
+                        }
+                    }
+                    out.push_back('\\');
+                    out.push_back(esc);
+                } else {
+                    out.push_back(sc);
+                }
+            }
+            continue;
+        }
+        if (c == '{' || c == '[' || c == ',') {
+            out.push_back(c);
+            out.push_back('\n');
+            ++i;
+            continue;
+        }
+        if (c == '}' || c == ']') {
+            if (!out.empty() && out.back() != '\n') {
+                out.push_back('\n');
+            }
+            out.push_back(c);
+            ++i;
+            continue;
+        }
+        if (c == '-' || (c >= '0' && c <= '9')) {
+            const size_t start = i;
+            ++i;
+            while (i < input.size()) {
+                const uint8_t nc = input[i];
+                if ((nc >= '0' && nc <= '9') || nc == '.' || nc == '-' || nc == '+' || nc == 'e' || nc == 'E') {
+                    ++i;
+                } else {
+                    break;
+                }
+            }
+            append_normalized_number(
+                out,
+                std::string_view(reinterpret_cast<const char*>(input.data() + start), i - start));
+            continue;
+        }
+        out.push_back(c);
+        ++i;
+    }
+
+    return out;
+}
+
+bool read_cubism_json_bytes(
+    const std::filesystem::path& path,
+    size_t max_bytes,
+    std::vector<uint8_t>& out,
+    std::string& err) {
+    if (!read_file_bytes(path, max_bytes, out, err)) {
+        return false;
+    }
+    out = normalize_json_for_cubism(out);
+    return true;
+}
+
 } // namespace fl2d

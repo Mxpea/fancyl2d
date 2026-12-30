@@ -256,6 +256,34 @@ int run_path_guard_tests(const std::filesystem::path& model_dir, const std::stri
     return 0;
 }
 
+std::string normalize_str(std::string_view input) {
+    std::vector<uint8_t> in(input.begin(), input.end());
+    auto out = fl2d::normalize_json_for_cubism(in);
+    return std::string(out.begin(), out.end());
+}
+
+int run_json_normalize_tests() {
+    // UTF-8 BOM + inline object
+    CHECK(normalize_str("\xEF\xBB\xBF{ \"X\": 0, \"Y\": 0 }") == "{\n\"X\":0,\n\"Y\":0\n}",
+          "BOM and inline object normalization mismatch");
+    // Minified nested object/array
+    CHECK(normalize_str("{\"a\":1,\"b\":[2,-3.5]}") == "{\n\"a\":1,\n\"b\":[\n2,\n-3.5\n]\n}",
+          "minified object/array normalization mismatch");
+    // Scientific notation (negative exp, positive exp, zero, tiny exp clamped to 0)
+    CHECK(normalize_str("[1.5e-4,-2.5E+2,0e0,1e-20]") == "[\n0.00015,\n-250,\n0,\n0\n]",
+          "scientific notation normalization mismatch");
+    // Unicode escapes including control/quote/backslash and UTF-16 surrogate pair
+    CHECK(normalize_str("{\"s\":\"\\u0026\\u0022\\u005c\\uD83D\\uDE00\"}") ==
+          "{\n\"s\":\"&\\\"\\\\\xF0\x9F\x98\x80\"\n}",
+          "unicode escape normalization mismatch");
+    // Empty object and array
+    CHECK(normalize_str("{}") == "{\n}", "empty object normalization mismatch");
+    CHECK(normalize_str("[]") == "[\n]", "empty array normalization mismatch");
+
+    std::cout << "[PASS] json_normalize tests\n";
+    return 0;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -268,6 +296,9 @@ int main(int argc, char** argv) {
     const char* model_json = argv[3];
 
     if (run_path_guard_tests(fl2d::path_from_utf8(model_dir), model_json) != 0) {
+        return 1;
+    }
+    if (run_json_normalize_tests() != 0) {
         return 1;
     }
 

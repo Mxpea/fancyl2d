@@ -92,23 +92,37 @@
       ],
       "Vertices": [
         {
-          "Position": { "X": 0, "Y": 0 },
+          "Position": {
+            "X": 0,
+            "Y": 0
+          },
           "Mobility": 1,
           "Delay": 1,
           "Acceleration": 1,
           "Radius": 0
         },
         {
-          "Position": { "X": 0, "Y": 10 },
+          "Position": {
+            "X": 0,
+            "Y": 10
+          },
           "Mobility": 0.78,
           "Delay": 0.88,
-          "Acceleration": 0.90,
+          "Acceleration": 0.9,
           "Radius": 10
         }
       ],
       "Normalization": {
-        "Position": { "Minimum": -10, "Default": 0, "Maximum": 10 },
-        "Angle": { "Minimum": -57.3, "Default": 0, "Maximum": 57.3 }
+        "Position": {
+          "Minimum": -10,
+          "Default": 0,
+          "Maximum": 10
+        },
+        "Angle": {
+          "Minimum": -57.3,
+          "Default": 0,
+          "Maximum": 57.3
+        }
       }
     },
     {
@@ -148,23 +162,37 @@
       ],
       "Vertices": [
         {
-          "Position": { "X": 0, "Y": 0 },
+          "Position": {
+            "X": 0,
+            "Y": 0
+          },
           "Mobility": 1,
           "Delay": 1,
           "Acceleration": 1,
           "Radius": 0
         },
         {
-          "Position": { "X": 0, "Y": 10 },
+          "Position": {
+            "X": 0,
+            "Y": 10
+          },
           "Mobility": 0.78,
-          "Delay": 0.90,
-          "Acceleration": 0.90,
+          "Delay": 0.9,
+          "Acceleration": 0.9,
           "Radius": 10
         }
       ],
       "Normalization": {
-        "Position": { "Minimum": -10, "Default": 0, "Maximum": 10 },
-        "Angle": { "Minimum": -57.3, "Default": 0, "Maximum": 57.3 }
+        "Position": {
+          "Minimum": -10,
+          "Default": 0,
+          "Maximum": 10
+        },
+        "Angle": {
+          "Minimum": -57.3,
+          "Default": 0,
+          "Maximum": 57.3
+        }
       }
     },
     {
@@ -204,23 +232,37 @@
       ],
       "Vertices": [
         {
-          "Position": { "X": 0, "Y": 0 },
+          "Position": {
+            "X": 0,
+            "Y": 0
+          },
           "Mobility": 1,
           "Delay": 1,
           "Acceleration": 1,
           "Radius": 0
         },
         {
-          "Position": { "X": 0, "Y": 10 },
-          "Mobility": 0.80,
-          "Delay": 0.90,
+          "Position": {
+            "X": 0,
+            "Y": 10
+          },
+          "Mobility": 0.8,
+          "Delay": 0.9,
           "Acceleration": 0.88,
           "Radius": 10
         }
       ],
       "Normalization": {
-        "Position": { "Minimum": -10, "Default": 0, "Maximum": 10 },
-        "Angle": { "Minimum": -57.3, "Default": 0, "Maximum": 57.3 }
+        "Position": {
+          "Minimum": -10,
+          "Default": 0,
+          "Maximum": 10
+        },
+        "Angle": {
+          "Minimum": -57.3,
+          "Default": 0,
+          "Maximum": 57.3
+        }
       }
     },
     {
@@ -290,7 +332,7 @@
             "Id": "ParamHairBack"
           },
           "VertexIndex": 2,
-          "Scale": 2.00,
+          "Scale": 2.0,
           "Weight": 20,
           "Type": "Angle",
           "Reflect": false
@@ -298,21 +340,30 @@
       ],
       "Vertices": [
         {
-          "Position": { "X": 0, "Y": 0 },
+          "Position": {
+            "X": 0,
+            "Y": 0
+          },
           "Mobility": 1,
           "Delay": 1,
           "Acceleration": 1,
           "Radius": 0
         },
         {
-          "Position": { "X": 0, "Y": 12 },
+          "Position": {
+            "X": 0,
+            "Y": 12
+          },
           "Mobility": 0.93,
           "Delay": 0.92,
           "Acceleration": 0.95,
           "Radius": 12
         },
         {
-          "Position": { "X": 0, "Y": 23 },
+          "Position": {
+            "X": 0,
+            "Y": 23
+          },
           "Mobility": 0.91,
           "Delay": 0.86,
           "Acceleration": 0.95,
@@ -320,8 +371,16 @@
         }
       ],
       "Normalization": {
-        "Position": { "Minimum": -10, "Default": 0, "Maximum": 10 },
-        "Angle": { "Minimum": -57.3, "Default": 0, "Maximum": 57.3 }
+        "Position": {
+          "Minimum": -10,
+          "Default": 0,
+          "Maximum": 10
+        },
+        "Angle": {
+          "Minimum": -57.3,
+          "Default": 0,
+          "Maximum": 57.3
+        }
       }
     },
     {
@@ -399,21 +458,30 @@
       ],
       "Vertices": [
         {
-          "Position": { "X": 0, "Y": 0 },
+          "Position": {
+            "X": 0,
+            "Y": 0
+          },
           "Mobility": 1,
           "Delay": 1,
           "Acceleration": 1,
           "Radius": 0
         },
         {
-          "Position": { "X": 0, "Y": 9.5 },
+          "Position": {
+            "X": 0,
+            "Y": 9.5
+          },
           "Mobility": 0.91,
           "Delay": 0.94,
           "Acceleration": 1.08,
           "Radius": 9.5
         },
         {
-          "Position": { "X": 0, "Y": 17.5 },
+          "Position": {
+            "X": 0,
+            "Y": 17.5
+          },
           "Mobility": 0.89,
           "Delay": 0.88,
           "Acceleration": 1.08,
@@ -421,8 +489,16 @@
         }
       ],
       "Normalization": {
-        "Position": { "Minimum": -10, "Default": 0, "Maximum": 10 },
-        "Angle": { "Minimum": -57.3, "Default": 0, "Maximum": 57.3 }
+        "Position": {
+          "Minimum": -10,
+          "Default": 0,
+          "Maximum": 10
+        },
+        "Angle": {
+          "Minimum": -57.3,
+          "Default": 0,
+          "Maximum": 57.3
+        }
       }
     },
     {
@@ -462,14 +538,20 @@
       ],
       "Vertices": [
         {
-          "Position": { "X": 0, "Y": 0 },
+          "Position": {
+            "X": 0,
+            "Y": 0
+          },
           "Mobility": 1,
           "Delay": 1,
           "Acceleration": 1,
           "Radius": 0
         },
         {
-          "Position": { "X": 0, "Y": 8 },
+          "Position": {
+            "X": 0,
+            "Y": 8
+          },
           "Mobility": 0.87,
           "Delay": 0.95,
           "Acceleration": 3.2,
@@ -477,8 +559,16 @@
         }
       ],
       "Normalization": {
-        "Position": { "Minimum": -10, "Default": 0, "Maximum": 10 },
-        "Angle": { "Minimum": -57.3, "Default": 0, "Maximum": 57.3 }
+        "Position": {
+          "Minimum": -10,
+          "Default": 0,
+          "Maximum": 10
+        },
+        "Angle": {
+          "Minimum": -57.3,
+          "Default": 0,
+          "Maximum": 57.3
+        }
       }
     },
     {
@@ -539,7 +629,7 @@
             "Id": "ParamTailTip"
           },
           "VertexIndex": 2,
-          "Scale": 2.10,
+          "Scale": 2.1,
           "Weight": 100,
           "Type": "Angle",
           "Reflect": false
@@ -547,21 +637,30 @@
       ],
       "Vertices": [
         {
-          "Position": { "X": 0, "Y": 0 },
+          "Position": {
+            "X": 0,
+            "Y": 0
+          },
           "Mobility": 1,
           "Delay": 1,
           "Acceleration": 1,
           "Radius": 0
         },
         {
-          "Position": { "X": 0, "Y": 8 },
+          "Position": {
+            "X": 0,
+            "Y": 8
+          },
           "Mobility": 0.88,
           "Delay": 0.88,
           "Acceleration": 1.0,
           "Radius": 8
         },
         {
-          "Position": { "X": 0, "Y": 16 },
+          "Position": {
+            "X": 0,
+            "Y": 16
+          },
           "Mobility": 0.86,
           "Delay": 0.84,
           "Acceleration": 1.0,
@@ -569,8 +668,16 @@
         }
       ],
       "Normalization": {
-        "Position": { "Minimum": -10, "Default": 0, "Maximum": 10 },
-        "Angle": { "Minimum": -57.3, "Default": 0, "Maximum": 57.3 }
+        "Position": {
+          "Minimum": -10,
+          "Default": 0,
+          "Maximum": 10
+        },
+        "Angle": {
+          "Minimum": -57.3,
+          "Default": 0,
+          "Maximum": 57.3
+        }
       }
     },
     {
@@ -628,23 +735,37 @@
       ],
       "Vertices": [
         {
-          "Position": { "X": 0, "Y": 0 },
+          "Position": {
+            "X": 0,
+            "Y": 0
+          },
           "Mobility": 1,
           "Delay": 1,
           "Acceleration": 1,
           "Radius": 0
         },
         {
-          "Position": { "X": 0, "Y": 11 },
+          "Position": {
+            "X": 0,
+            "Y": 11
+          },
           "Mobility": 0.88,
-          "Delay": 0.90,
+          "Delay": 0.9,
           "Acceleration": 0.95,
           "Radius": 11
         }
       ],
       "Normalization": {
-        "Position": { "Minimum": -10, "Default": 0, "Maximum": 10 },
-        "Angle": { "Minimum": -57.3, "Default": 0, "Maximum": 57.3 }
+        "Position": {
+          "Minimum": -10,
+          "Default": 0,
+          "Maximum": 10
+        },
+        "Angle": {
+          "Minimum": -57.3,
+          "Default": 0,
+          "Maximum": 57.3
+        }
       }
     },
     {
@@ -702,23 +823,37 @@
       ],
       "Vertices": [
         {
-          "Position": { "X": 0, "Y": 0 },
+          "Position": {
+            "X": 0,
+            "Y": 0
+          },
           "Mobility": 1,
           "Delay": 1,
           "Acceleration": 1,
           "Radius": 0
         },
         {
-          "Position": { "X": 0, "Y": 11 },
+          "Position": {
+            "X": 0,
+            "Y": 11
+          },
           "Mobility": 0.88,
-          "Delay": 0.90,
+          "Delay": 0.9,
           "Acceleration": 0.95,
           "Radius": 11
         }
       ],
       "Normalization": {
-        "Position": { "Minimum": -10, "Default": 0, "Maximum": 10 },
-        "Angle": { "Minimum": -57.3, "Default": 0, "Maximum": 57.3 }
+        "Position": {
+          "Minimum": -10,
+          "Default": 0,
+          "Maximum": 10
+        },
+        "Angle": {
+          "Minimum": -57.3,
+          "Default": 0,
+          "Maximum": 57.3
+        }
       }
     },
     {
@@ -767,23 +902,37 @@
       ],
       "Vertices": [
         {
-          "Position": { "X": 0, "Y": 0 },
+          "Position": {
+            "X": 0,
+            "Y": 0
+          },
           "Mobility": 1,
           "Delay": 1,
           "Acceleration": 1,
           "Radius": 0
         },
         {
-          "Position": { "X": 0, "Y": 8 },
+          "Position": {
+            "X": 0,
+            "Y": 8
+          },
           "Mobility": 0.86,
-          "Delay": 0.90,
+          "Delay": 0.9,
           "Acceleration": 1.15,
           "Radius": 8
         }
       ],
       "Normalization": {
-        "Position": { "Minimum": -10, "Default": 0, "Maximum": 10 },
-        "Angle": { "Minimum": -57.3, "Default": 0, "Maximum": 57.3 }
+        "Position": {
+          "Minimum": -10,
+          "Default": 0,
+          "Maximum": 10
+        },
+        "Angle": {
+          "Minimum": -57.3,
+          "Default": 0,
+          "Maximum": 57.3
+        }
       }
     },
     {
@@ -832,14 +981,20 @@
       ],
       "Vertices": [
         {
-          "Position": { "X": 0, "Y": 0 },
+          "Position": {
+            "X": 0,
+            "Y": 0
+          },
           "Mobility": 1,
           "Delay": 1,
           "Acceleration": 1,
           "Radius": 0
         },
         {
-          "Position": { "X": 0, "Y": 8 },
+          "Position": {
+            "X": 0,
+            "Y": 8
+          },
           "Mobility": 0.86,
           "Delay": 0.88,
           "Acceleration": 1.15,
@@ -847,8 +1002,16 @@
         }
       ],
       "Normalization": {
-        "Position": { "Minimum": -10, "Default": 0, "Maximum": 10 },
-        "Angle": { "Minimum": -57.3, "Default": 0, "Maximum": 57.3 }
+        "Position": {
+          "Minimum": -10,
+          "Default": 0,
+          "Maximum": 10
+        },
+        "Angle": {
+          "Minimum": -57.3,
+          "Default": 0,
+          "Maximum": 57.3
+        }
       }
     }
   ]

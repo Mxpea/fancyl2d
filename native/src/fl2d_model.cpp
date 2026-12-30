@@ -329,7 +329,7 @@ bool FancyL2DModel::LoadFromDisk(
     }
 
     std::vector<uint8_t> setting_bytes;
-    if (!read_file_bytes(model_json_path, kMaxJsonBytes, setting_bytes, err)) {
+    if (!read_cubism_json_bytes(model_json_path, kMaxJsonBytes, setting_bytes, err)) {
         return false;
     }
 
@@ -391,7 +391,7 @@ bool FancyL2DModel::LoadFromDisk(
             std::filesystem::path p;
             std::string sub_err;
             if (resolve_contained_file(root, physics_name, kJsonExts, p, sub_err) &&
-                read_file_bytes(p, kMaxJsonBytes, physics_bytes, sub_err)) {
+                read_cubism_json_bytes(p, kMaxJsonBytes, physics_bytes, sub_err)) {
                 LoadPhysics(reinterpret_cast<const Csm::csmByte*>(physics_bytes.data()),
                             static_cast<Csm::csmSizeInt>(physics_bytes.size()));
             }
@@ -405,7 +405,7 @@ bool FancyL2DModel::LoadFromDisk(
             std::vector<uint8_t> bytes;
             std::string sub_err;
             if (resolve_contained_file(root, pose_name, kJsonExts, p, sub_err) &&
-                read_file_bytes(p, kMaxJsonBytes, bytes, sub_err)) {
+                read_cubism_json_bytes(p, kMaxJsonBytes, bytes, sub_err)) {
                 LoadPose(reinterpret_cast<const Csm::csmByte*>(bytes.data()),
                          static_cast<Csm::csmSizeInt>(bytes.size()));
             }
@@ -417,7 +417,7 @@ bool FancyL2DModel::LoadFromDisk(
             std::vector<uint8_t> bytes;
             std::string sub_err;
             if (resolve_contained_file(root, user_data_name, kJsonExts, p, sub_err) &&
-                read_file_bytes(p, kMaxJsonBytes, bytes, sub_err)) {
+                read_cubism_json_bytes(p, kMaxJsonBytes, bytes, sub_err)) {
                 LoadUserData(reinterpret_cast<const Csm::csmByte*>(bytes.data()),
                              static_cast<Csm::csmSizeInt>(bytes.size()));
             }
@@ -433,7 +433,7 @@ bool FancyL2DModel::LoadFromDisk(
             std::vector<uint8_t> bytes;
             std::string sub_err;
             if (resolve_contained_file(root, file, kJsonExts, p, sub_err) &&
-                read_file_bytes(p, kMaxJsonBytes, bytes, sub_err)) {
+                read_cubism_json_bytes(p, kMaxJsonBytes, bytes, sub_err)) {
                 Csm::ACubismMotion* expr = LoadExpression(
                     reinterpret_cast<const Csm::csmByte*>(bytes.data()),
                     static_cast<Csm::csmSizeInt>(bytes.size()),
@@ -458,7 +458,7 @@ bool FancyL2DModel::LoadFromDisk(
                 std::vector<uint8_t> bytes;
                 std::string sub_err;
                 if (!resolve_contained_file(root, file, kJsonExts, p, sub_err) ||
-                    !read_file_bytes(p, kMaxJsonBytes, bytes, sub_err)) {
+                    !read_cubism_json_bytes(p, kMaxJsonBytes, bytes, sub_err)) {
                     continue;
                 }
                 std::string motion_name = std::string(group_name) + "_" + std::to_string(i);
@@ -689,7 +689,7 @@ bool FancyL2DModel::LoadForMetricsProbe(
     }
 
     std::vector<uint8_t> setting_bytes;
-    if (!read_file_bytes(model_json_path, kMaxJsonBytes, setting_bytes, err)) {
+    if (!read_cubism_json_bytes(model_json_path, kMaxJsonBytes, setting_bytes, err)) {
         return false;
     }
 
@@ -741,7 +741,7 @@ bool FancyL2DModel::LoadForMetricsProbe(
         std::vector<uint8_t> bytes;
         std::string sub_err;
         if (resolve_contained_file(root, pose_name, kJsonExts, p, sub_err) &&
-            read_file_bytes(p, kMaxJsonBytes, bytes, sub_err)) {
+            read_cubism_json_bytes(p, kMaxJsonBytes, bytes, sub_err)) {
             LoadPose(reinterpret_cast<const Csm::csmByte*>(bytes.data()),
                      static_cast<Csm::csmSizeInt>(bytes.size()));
         }
