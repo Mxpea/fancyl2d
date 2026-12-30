@@ -14,23 +14,14 @@ import java.util.Locale;
 record ModelSource(String fileName, Path directory) {
     static final String DEFAULT_ID = "builtin:aurelith";
     private static final String LEGACY_ID = "builtin:dragon_balanced";
-    static final String DEFAULT_FILE = "Aurelith.model3.json";
+    static final String DEFAULT_FILE = "Aurelith_82L.model3.json";
     private static final String BUILTIN_ROOT = "/fancyl2d/models/Aurelith/";
     private static final List<String> BUILTIN_ASSETS = List.of(
-        "Aurelith.model3.json",
-        "Aurelith.moc3",
-        "Aurelith.physics3.json",
-        "Aurelith.cdi3.json",
-        "Aurelith.angry.exp3.json",
-        "Aurelith.chibi.exp3.json",
-        "Aurelith.sad.exp3.json",
-        "Aurelith.smile.exp3.json",
-        "Aurelith.surprised.exp3.json",
-        "Aurelith.blink.motion3.json",
-        "Aurelith.nod.motion3.json",
-        "Aurelith.shake.motion3.json",
-        "Aurelith.tailIdle.motion3.json",
-        "Aurelith.4096/texture_00.png"
+        "Aurelith_82L.model3.json",
+        "Aurelith_82L.moc3",
+        "Aurelith_82L.physics3.json",
+        "Aurelith_82L.cdi3.json",
+        "Aurelith_82L.4096/texture_00.png"
     );
     private static final Object BUILTIN_EXTRACT_LOCK = new Object();
 

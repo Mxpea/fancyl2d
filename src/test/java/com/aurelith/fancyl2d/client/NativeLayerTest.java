@@ -120,10 +120,10 @@ class NativeLayerTest {
         Path target = temporary.resolve("builtin");
         Path extracted = ModelSource.extractBuiltinModel(target);
         assertEquals(target, extracted);
-        assertTrue(Files.isRegularFile(target.resolve("Aurelith.model3.json")));
-        assertTrue(Files.isRegularFile(target.resolve("Aurelith.moc3")));
-        assertTrue(Files.isRegularFile(target.resolve("Aurelith.chibi.exp3.json")));
-        assertTrue(Files.isRegularFile(target.resolve("Aurelith.4096/texture_00.png")));
+        assertTrue(Files.isRegularFile(target.resolve("Aurelith_82L.model3.json")));
+        assertTrue(Files.isRegularFile(target.resolve("Aurelith_82L.moc3")));
+        assertTrue(Files.isRegularFile(target.resolve("Aurelith_82L.physics3.json")));
+        assertTrue(Files.isRegularFile(target.resolve("Aurelith_82L.4096/texture_00.png")));
         // Repeat call succeeds idempotently.
         assertEquals(target, ModelSource.extractBuiltinModel(target));
     }

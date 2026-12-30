@@ -1,0 +1,174 @@
+{
+  "Version": 3,
+  "Parameters": [
+    {
+      "Id": "ParamAngleX",
+      "GroupId": "",
+      "Name": "ParamAngleX"
+    },
+    {
+      "Id": "ParamAngleY",
+      "GroupId": "",
+      "Name": "ParamAngleY"
+    },
+    {
+      "Id": "ParamAngleZ",
+      "GroupId": "",
+      "Name": "ParamAngleZ"
+    },
+    {
+      "Id": "ParamBodyAngleX",
+      "GroupId": "",
+      "Name": "ParamBodyAngleX"
+    },
+    {
+      "Id": "ParamBodyAngleY",
+      "GroupId": "",
+      "Name": "ParamBodyAngleY"
+    },
+    {
+      "Id": "ParamBodyAngleZ",
+      "GroupId": "",
+      "Name": "ParamBodyAngleZ"
+    },
+    {
+      "Id": "ParamBreath",
+      "GroupId": "",
+      "Name": "ParamBreath"
+    },
+    {
+      "Id": "ParamEyeLOpen",
+      "GroupId": "",
+      "Name": "ParamEyeLOpen"
+    },
+    {
+      "Id": "ParamEyeROpen",
+      "GroupId": "",
+      "Name": "ParamEyeROpen"
+    },
+    {
+      "Id": "ParamEyeBallX",
+      "GroupId": "",
+      "Name": "ParamEyeBallX"
+    },
+    {
+      "Id": "ParamEyeBallY",
+      "GroupId": "",
+      "Name": "ParamEyeBallY"
+    },
+    {
+      "Id": "ParamEyeBallForm",
+      "GroupId": "",
+      "Name": "ParamEyeBallForm"
+    },
+    {
+      "Id": "ParamBrowLY",
+      "GroupId": "",
+      "Name": "ParamBrowLY"
+    },
+    {
+      "Id": "ParamBrowRY",
+      "GroupId": "",
+      "Name": "ParamBrowRY"
+    },
+    {
+      "Id": "ParamMouthOpenY",
+      "GroupId": "",
+      "Name": "ParamMouthOpenY"
+    },
+    {
+      "Id": "ParamMouthForm",
+      "GroupId": "",
+      "Name": "ParamMouthForm"
+    },
+    {
+      "Id": "ParamHairFront",
+      "GroupId": "",
+      "Name": "ParamHairFront"
+    },
+    {
+      "Id": "ParamHairSide",
+      "GroupId": "",
+      "Name": "ParamHairSide"
+    },
+    {
+      "Id": "ParamHairBack",
+      "GroupId": "",
+      "Name": "ParamHairBack"
+    },
+    {
+      "Id": "ParamDrawstring",
+      "GroupId": "",
+      "Name": "ParamDrawstring"
+    },
+    {
+      "Id": "ParamArmSwingL",
+      "GroupId": "",
+      "Name": "ParamArmSwingL"
+    },
+    {
+      "Id": "ParamArmSwingR",
+      "GroupId": "",
+      "Name": "ParamArmSwingR"
+    },
+    {
+      "Id": "ParamWingPitch",
+      "GroupId": "",
+      "Name": "ParamWingPitch"
+    },
+    {
+      "Id": "ParamWingRoll",
+      "GroupId": "",
+      "Name": "ParamWingRoll"
+    },
+    {
+      "Id": "ParamTailRoot",
+      "GroupId": "",
+      "Name": "ParamTailRoot"
+    },
+    {
+      "Id": "ParamTailTip",
+      "GroupId": "",
+      "Name": "ParamTailTip"
+    }
+  ],
+  "ParameterGroups": [],
+  "Parts": [
+    {
+      "Id": "PartRoot",
+      "Name": "PartRoot"
+    },
+    {
+      "Id": "PartHead",
+      "Name": "PartHead"
+    },
+    {
+      "Id": "PartHairFront",
+      "Name": "PartHairFront"
+    },
+    {
+      "Id": "PartEyes",
+      "Name": "PartEyes"
+    },
+    {
+      "Id": "PartFace",
+      "Name": "PartFace"
+    },
+    {
+      "Id": "PartHairBack",
+      "Name": "PartHairBack"
+    },
+    {
+      "Id": "PartBody",
+      "Name": "PartBody"
+    },
+    {
+      "Id": "PartWings",
+      "Name": "PartWings"
+    },
+    {
+      "Id": "PartTail",
+      "Name": "PartTail"
+    }
+  ]
+}

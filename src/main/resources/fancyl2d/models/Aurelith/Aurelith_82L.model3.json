@@ -1,0 +1,28 @@
+{
+  "Version": 3,
+  "FileReferences": {
+    "Moc": "Aurelith_82L.moc3",
+    "Textures": [
+      "Aurelith_82L.4096/texture_00.png"
+    ],
+    "Physics": "Aurelith_82L.physics3.json",
+    "DisplayInfo": "Aurelith_82L.cdi3.json"
+  },
+  "Groups": [
+    {
+      "Target": "Parameter",
+      "Name": "EyeBlink",
+      "Ids": [
+        "ParamEyeLOpen",
+        "ParamEyeROpen"
+      ]
+    },
+    {
+      "Target": "Parameter",
+      "Name": "LipSync",
+      "Ids": [
+        "ParamMouthOpenY"
+      ]
+    }
+  ]
+}

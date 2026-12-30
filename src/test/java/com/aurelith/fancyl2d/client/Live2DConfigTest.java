@@ -239,8 +239,8 @@ class Live2DConfigTest {
         assertEquals(1, builtinMeta.textureCount());
         assertEquals(4096, builtinMeta.maxTextureWidth());
         assertEquals(4096, builtinMeta.maxTextureHeight());
-        assertTrue(builtinMeta.motionCount() > 0);
-        assertTrue(builtinMeta.expressionCount() > 0);
+        assertEquals(0, builtinMeta.motionCount());
+        assertEquals(0, builtinMeta.expressionCount());
         assertTrue(builtinMeta.hasPhysics());
         assertTrue(builtinMeta.cubismVersion().startsWith("Cubism "), "version=" + builtinMeta.cubismVersion());
         assertTrue(builtinMeta.totalBytes() > 100_000L);
