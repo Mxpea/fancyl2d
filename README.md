@@ -6,7 +6,7 @@
   <a href="https://www.curseforge.com/minecraft/mc-mods/fancylive2d">
     <img alt="Available on CurseForge" height="56" src="https://cdn.jsdelivr.net/npm/@intergrav/devins-badges@3/assets/cozy/available/curseforge_vector.svg" />
   </a>
-  <a href="https://github.com/Mxpea/fancyl2d">
+  <a href="https://github.com/Mxpea/fancyl2d/releases">
   <img alt="github" height="56" src="https://cdn.jsdelivr.net/npm/@intergrav/devins-badges@3/assets/cozy/available/github_vector.svg">
   </a>
 </p>
