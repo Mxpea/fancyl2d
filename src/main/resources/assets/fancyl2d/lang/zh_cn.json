@@ -56,7 +56,6 @@
   "fancyl2d.picker.crop_on": "裁剪: 开",
   "fancyl2d.picker.crop_off": "裁剪: 关",
   "fancyl2d.picker.reset_view": "重置视图",
-  "fancyl2d.picker.hint": "左键拖拽 · 滚轮缩放 · 单击互动 · 双击重置",
   "fancyl2d.picker.loading_preview": "正在加载预览…",
   "fancyl2d.picker.loading_metadata": "正在读取模型信息…",
   "fancyl2d.picker.no_selection": "请在左侧选择模型",

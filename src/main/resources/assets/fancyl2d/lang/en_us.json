@@ -56,7 +56,6 @@
   "fancyl2d.picker.crop_on": "Crop: ON",
   "fancyl2d.picker.crop_off": "Crop: OFF",
   "fancyl2d.picker.reset_view": "Reset View",
-  "fancyl2d.picker.hint": "Drag: Pan · Wheel: Zoom · Click: React · Double-Click: Reset",
   "fancyl2d.picker.loading_preview": "Loading preview…",
   "fancyl2d.picker.loading_metadata": "Reading model metadata…",
   "fancyl2d.picker.no_selection": "Select a model on the left",

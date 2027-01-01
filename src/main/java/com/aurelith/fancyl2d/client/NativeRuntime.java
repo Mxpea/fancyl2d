@@ -135,10 +135,14 @@ final class NativeRuntime {
 
         Live2DLoadStatus coreStatus = CubismCoreDownload.status();
         if (coreStatus != Live2DLoadStatus.READY) {
+            clearFailure();
+            state = State.UNINITIALIZED;
             return coreStatus;
         }
         var coreOpt = CubismCoreDownload.installedCore();
         if (coreOpt.isEmpty()) {
+            clearFailure();
+            state = State.UNINITIALIZED;
             return Live2DLoadStatus.WAITING;
         }
         Path corePath = coreOpt.get();
@@ -271,7 +275,6 @@ final class NativeRuntime {
                 state = State.UNINITIALIZED;
             }
         } finally {
-            shuttingDown = false;
             writeLock.unlock();
         }
     }

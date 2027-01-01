@@ -3,7 +3,6 @@ package com.aurelith.fancyl2d.client;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.AtomicMoveNotSupportedException;
-import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -66,15 +65,9 @@ final class NativeLibraryLoader {
         try {
             Files.write(temp, bytes);
             try {
-                Files.move(temp, targetFile, StandardCopyOption.ATOMIC_MOVE);
+                Files.move(temp, targetFile, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
             } catch (AtomicMoveNotSupportedException unsupported) {
-                try {
-                    Files.move(temp, targetFile);
-                } catch (FileAlreadyExistsException exists) {
-                    if (!Files.isRegularFile(targetFile)) throw exists;
-                }
-            } catch (FileAlreadyExistsException exists) {
-                if (!Files.isRegularFile(targetFile)) throw exists;
+                Files.move(temp, targetFile, StandardCopyOption.REPLACE_EXISTING);
             }
         } finally {
             Files.deleteIfExists(temp);

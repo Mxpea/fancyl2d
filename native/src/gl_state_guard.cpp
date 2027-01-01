@@ -2,6 +2,13 @@
 
 namespace fl2d {
 
+namespace {
+
+constexpr GLenum kGlPixelUnpackBuffer = 0x88EC;
+constexpr GLenum kGlPixelUnpackBufferBinding = 0x88EF;
+
+} // namespace
+
 void GlStateGuard::set_cap(GLenum cap, GLboolean enabled) {
     if (enabled == GL_TRUE) {
         glEnable(cap);
@@ -57,6 +64,10 @@ GlStateGuard::GlStateGuard() {
     glGetIntegerv(GL_UNPACK_ROW_LENGTH, &unpack_row_length_);
     glGetIntegerv(GL_UNPACK_SKIP_ROWS, &unpack_skip_rows_);
     glGetIntegerv(GL_UNPACK_SKIP_PIXELS, &unpack_skip_pixels_);
+    glGetIntegerv(kGlPixelUnpackBufferBinding, &pixel_unpack_buffer_);
+    if (pixel_unpack_buffer_ != 0) {
+        glBindBuffer(kGlPixelUnpackBuffer, 0);
+    }
 }
 
 GlStateGuard::~GlStateGuard() {
@@ -106,6 +117,7 @@ GlStateGuard::~GlStateGuard() {
     glPixelStorei(GL_UNPACK_ROW_LENGTH, unpack_row_length_);
     glPixelStorei(GL_UNPACK_SKIP_ROWS, unpack_skip_rows_);
     glPixelStorei(GL_UNPACK_SKIP_PIXELS, unpack_skip_pixels_);
+    glBindBuffer(kGlPixelUnpackBuffer, static_cast<GLuint>(pixel_unpack_buffer_));
 }
 
 } // namespace fl2d

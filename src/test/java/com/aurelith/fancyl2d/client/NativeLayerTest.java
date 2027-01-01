@@ -128,13 +128,19 @@ class NativeLayerTest {
         assertEquals(target, ModelSource.extractBuiltinModel(target));
     }
 
-    @Test void extractsBundledWindowsWrapperAndReusesCache() throws IOException {
+    @Test void extractsBundledWindowsWrapperAndReusesCache() throws IOException, NoSuchAlgorithmException {
         Path cache = temporary.resolve("natives");
         Path first = NativeLibraryLoader.extractWrapper(NativePlatform.WINDOWS_X64, cache);
         assertTrue(Files.isRegularFile(first));
         assertEquals("fancyl2d_native.dll", first.getFileName().toString());
         Path second = NativeLibraryLoader.extractWrapper(NativePlatform.WINDOWS_X64, cache);
         assertEquals(first, second);
+        String expectedHash = CubismCoreDownload.sha256File(first);
+        // Corrupt the cached wrapper and verify extraction replaces it cleanly.
+        Files.writeString(first, "corrupted");
+        Path repaired = NativeLibraryLoader.extractWrapper(NativePlatform.WINDOWS_X64, cache);
+        assertEquals(first, repaired);
+        assertEquals(expectedHash, CubismCoreDownload.sha256File(repaired));
     }
 
     @Test void liveFfmGlfwEndToEndOnWindowsX64() throws Exception {

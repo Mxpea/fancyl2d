@@ -52,6 +52,7 @@ private:
     GLint unpack_row_length_ = 0;
     GLint unpack_skip_rows_ = 0;
     GLint unpack_skip_pixels_ = 0;
+    GLint pixel_unpack_buffer_ = 0;
 };
 
 } // namespace fl2d

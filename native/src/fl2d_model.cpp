@@ -141,6 +141,9 @@ std::unordered_map<std::string, std::string> build_physics_redirects(const std::
                 auto& in_obj = inputs[k];
                 auto& src = in_obj["Source"];
                 if (!src.IsMap()) continue;
+                if (!src["Target"].IsString() || !src["Id"].IsString()) {
+                    continue;
+                }
                 const char* target = src["Target"].GetRawString();
                 const char* id = src["Id"].GetRawString();
                 if (!target || std::strcmp(target, "Parameter") != 0 || !is_non_empty(id)) {
@@ -155,6 +158,9 @@ std::unordered_map<std::string, std::string> build_physics_redirects(const std::
                 auto& out_obj = outputs[k];
                 auto& dst = out_obj["Destination"];
                 if (!dst.IsMap()) continue;
+                if (!dst["Target"].IsString() || !dst["Id"].IsString()) {
+                    continue;
+                }
                 const char* target = dst["Target"].GetRawString();
                 const char* out_id = dst["Id"].GetRawString();
                 const float out_weight = out_obj["Weight"].ToFloat(0.0f);
@@ -208,12 +214,15 @@ Csm::CubismIdHandle resolve_tracking_param(
         cur = it->second;
     }
 
+    const Csm::csmInt32 param_count = model->GetParameterCount();
     const auto redirected_handle = id_mgr->GetId(cur.c_str());
-    if (model->GetParameterIndex(redirected_handle) >= 0) {
+    const int32_t red_idx = model->GetParameterIndex(redirected_handle);
+    if (red_idx >= 0 && red_idx < param_count) {
         return redirected_handle;
     }
     const auto fallback_handle = id_mgr->GetId(canonical_id);
-    return model->GetParameterIndex(fallback_handle) >= 0 ? fallback_handle : nullptr;
+    const int32_t fb_idx = model->GetParameterIndex(fallback_handle);
+    return (fb_idx >= 0 && fb_idx < param_count) ? fallback_handle : nullptr;
 }
 
 float param_half_range(Csm::CubismModel* model, Csm::CubismIdHandle handle, float fallback) {
@@ -439,7 +448,11 @@ bool FancyL2DModel::LoadFromDisk(
                     static_cast<Csm::csmSizeInt>(bytes.size()),
                     name);
                 if (expr) {
-                    expressions_[name] = expr;
+                    auto [it, inserted] = expressions_.emplace(name, expr);
+                    if (!inserted) {
+                        Csm::ACubismMotion::Delete(it->second);
+                        it->second = expr;
+                    }
                 }
             }
         }
@@ -518,13 +531,14 @@ bool FancyL2DModel::LoadFromDisk(
         const auto eye_x_id = resolve_tracking_param(_model, id_mgr, Csm::DefaultParameterId::ParamEyeBallX, physics_redirects);
         const auto eye_y_id = resolve_tracking_param(_model, id_mgr, Csm::DefaultParameterId::ParamEyeBallY, physics_redirects);
 
+        const Csm::csmInt32 param_count = _model->GetParameterCount();
         _breath = Csm::CubismBreath::Create();
         Csm::csmVector<Csm::CubismBreath::BreathParameterData> breath_params;
         std::unordered_set<int32_t> breath_used;
         auto add_breath = [&](Csm::CubismIdHandle handle, float offset, float peak, float period, float weight) {
             if (!handle) return;
             const int32_t idx = _model->GetParameterIndex(handle);
-            if (idx < 0 || !breath_used.insert(idx).second) return;
+            if (idx < 0 || idx >= param_count || !breath_used.insert(idx).second) return;
             breath_params.PushBack(Csm::CubismBreath::BreathParameterData(handle, offset, peak, period, weight));
         };
         add_breath(angle_x_id, 0.0f, 0.50f * param_half_range(_model, angle_x_id, 30.0f), 6.5345f, 0.5f);
@@ -541,7 +555,7 @@ bool FancyL2DModel::LoadFromDisk(
         auto add_look = [&](Csm::CubismIdHandle handle, float fx, float fy, float fxy) {
             if (!handle) return;
             const int32_t idx = _model->GetParameterIndex(handle);
-            if (idx < 0 || !look_used.insert(idx).second) return;
+            if (idx < 0 || idx >= param_count || !look_used.insert(idx).second) return;
             look_params.PushBack(Csm::CubismLook::LookParameterData(handle, fx, fy, fxy));
         };
         add_look(angle_x_id, 1.0f * param_half_range(_model, angle_x_id, 30.0f), 0.0f, 0.0f);
@@ -1058,14 +1072,40 @@ int32_t FancyL2DModel::OnTap(float x, float y) {
     std::lock_guard<std::mutex> lock(state_mutex_);
     if (!has_model_ || !_model) return 0;
 
-    // Transform normalized FBO coord [-1, 1] into model space via inverse MVP.
+    // Transform normalized FBO coord [-1, 1] into model space via full 2D inverse affine MVP
+    // (preserving Z-rotation cross terms when sway > 0).
     const Csm::CubismMatrix44 mvp = ComputeMvp();
     Csm::CubismMatrix44 inv = mvp.GetInvert();
-    const float mx = inv.TransformX(x);
-    const float my = inv.TransformY(y);
+    const float* t = inv.GetArray();
+    const float mx = t[0] * x + t[4] * y + t[12];
+    const float my = t[1] * x + t[5] * y + t[13];
+
+    // Hit-test directly in model space (avoids CubismUserModel::IsHit's extra _modelMatrix inverse
+    // and guards empty/null hit-area drawable vertex arrays).
+    auto is_model_space_hit = [&](Csm::CubismIdHandle drawable_id, float px, float py) -> bool {
+        if (!drawable_id) return false;
+        const Csm::csmInt32 draw_index = _model->GetDrawableIndex(drawable_id);
+        if (draw_index < 0) return false;
+        const Csm::csmInt32 count = _model->GetDrawableVertexCount(draw_index);
+        const Csm::csmFloat32* vertices = _model->GetDrawableVertices(draw_index);
+        if (count <= 0 || !vertices) return false;
+        float left = vertices[0];
+        float right = vertices[0];
+        float bottom = vertices[1];
+        float top = vertices[1];
+        for (Csm::csmInt32 j = 1; j < count; ++j) {
+            const float vx = vertices[j * 2];
+            const float vy = vertices[j * 2 + 1];
+            if (vx < left) left = vx;
+            if (vx > right) right = vx;
+            if (vy < bottom) bottom = vy;
+            if (vy > top) top = vy;
+        }
+        return px >= left && px <= right && py >= bottom && py <= top;
+    };
 
     for (const auto& area : hit_areas_) {
-        if (IsHit(area.drawable_id, mx, my)) {
+        if (is_model_space_hit(area.drawable_id, mx, my)) {
             const std::string tap_group = "Tap" + area.name;
             if (motions_.count(tap_group)) {
                 StartRandomMotion(tap_group, kPriorityNormal);

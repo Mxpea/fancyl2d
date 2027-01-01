@@ -206,17 +206,21 @@ final class NativeLive2DInstance implements AutoCloseable {
 
         try (NativeRuntime.NativeLease lease = NativeRuntime.acquireLease()) {
             if (lease == null) return false;
-            MemorySegment h = currentHandle();
-            if (!ready() || h.equals(MemorySegment.NULL)) {
-                return false;
+            MemorySegment h;
+            NativeGpuTexture tex;
+            synchronized (lifecycleLock) {
+                if (closed || loadState != LoadState.READY || handle.equals(MemorySegment.NULL)) {
+                    return false;
+                }
+                h = handle;
+                if (gpuTexture == null) {
+                    gpuTexture = new NativeGpuTexture();
+                }
+                tex = gpuTexture;
             }
 
             Fl2dNative api = lease.api();
-            if (gpuTexture == null) {
-                gpuTexture = new NativeGpuTexture();
-            }
-
-            if (surfaceWidth != fboWidth || surfaceHeight != fboHeight || !gpuTexture.isReady()) {
+            if (surfaceWidth != fboWidth || surfaceHeight != fboHeight || !tex.isReady()) {
                 int texId = api.resizeFbo(h, surfaceWidth, surfaceHeight);
                 if (texId == 0) {
                     FancyL2D.LOGGER.warn("fl2d_resize_fbo failed for {}: {}", settings.model(), api.lastError());
@@ -226,7 +230,7 @@ final class NativeLive2DInstance implements AutoCloseable {
                 // Invalidate Blaze3D's texture binding cache in case the driver recycled the GL texture ID.
                 GlStateManager._activeTexture(GL_TEXTURE0);
                 GlStateManager._bindTexture(0);
-                gpuTexture.wrap(texId, surfaceWidth, surfaceHeight);
+                tex.wrap(texId, surfaceWidth, surfaceHeight);
                 fboWidth = surfaceWidth;
                 fboHeight = surfaceHeight;
                 renderedOnce = false;
@@ -274,7 +278,7 @@ final class NativeLive2DInstance implements AutoCloseable {
             // Flip V from OpenGL bottom-up coordinates to GUI top-down coordinates.
             graphics.blit(
                 RenderPipelines.GUI_TEXTURED_PREMULTIPLIED_ALPHA,
-                gpuTexture.identifier(),
+                tex.identifier(),
                 x, y,
                 0.0f, (float) fboHeight,
                 width, height,
@@ -283,12 +287,6 @@ final class NativeLive2DInstance implements AutoCloseable {
                 color
             );
             return true;
-        }
-    }
-
-    private MemorySegment currentHandle() {
-        synchronized (lifecycleLock) {
-            return closed ? MemorySegment.NULL : handle;
         }
     }
 
@@ -309,19 +307,20 @@ final class NativeLive2DInstance implements AutoCloseable {
     @Override
     public void close() {
         MemorySegment toDestroy;
+        NativeGpuTexture texToDispose;
         synchronized (lifecycleLock) {
             if (closed) return;
             closed = true;
             toDestroy = handle;
             handle = MemorySegment.NULL;
-        }
-        if (gpuTexture != null) {
-            NativeGpuTexture tex = gpuTexture;
+            texToDispose = gpuTexture;
             gpuTexture = null;
+        }
+        if (texToDispose != null) {
             if (RenderSystem.isOnRenderThread()) {
-                tex.dispose();
+                texToDispose.dispose();
             } else {
-                Minecraft.getInstance().execute(tex::dispose);
+                Minecraft.getInstance().execute(texToDispose::dispose);
             }
         }
         destroyHandleSafely(toDestroy);

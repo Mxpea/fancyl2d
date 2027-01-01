@@ -12,6 +12,7 @@
 #include <Type/csmVector.hpp>
 
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -227,7 +228,7 @@ private:
         RenderTargetGL33 target;
         bool in_use = false;
     };
-    std::vector<OffscreenPoolEntry> offscreen_pool_;
+    std::vector<std::unique_ptr<OffscreenPoolEntry>> offscreen_pool_;
 
     ClippingManagerGL33* drawable_clip_manager_ = nullptr;
     ClippingManagerGL33* offscreen_clip_manager_ = nullptr;

@@ -44,6 +44,9 @@ final class Live2DEditorPreview {
         int height = element.getAbsoluteHeight();
         if (width <= 0 || height <= 0) return null;
         var settings = element.settings();
+        if (failedModel != null && !failedModel.equals(settings.model())) {
+            failedModel = null;
+        }
         if (session != null) {
             if (session.matchesModel(settings)) {
                 session.updateSettings(settings);

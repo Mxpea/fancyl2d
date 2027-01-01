@@ -263,6 +263,7 @@ final class Live2DEditorElement extends AbstractEditorElement<Live2DEditorElemen
         }
         NativeLive2DInstance.probeAspectRatiosAsync(modelId, ratios -> {
             if (LayoutEditorScreen.getCurrentInstance() == editor
+                && editor.getElementByInstanceIdentifier(element.getInstanceIdentifier()) == this
                 && modelId.equals(element.model)
                 && (!useCropped || element.autoCrop)) {
                 applyFitFrame(ratios, useCropped, true);

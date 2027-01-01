@@ -1081,26 +1081,29 @@ void RendererGL33::SubmitDrawToParentOffscreen(Csm::csmInt32 object_index, Drawa
 
 RenderTargetGL33* RendererGL33::AcquireOffscreenBuffer(uint32_t width, uint32_t height) {
     for (auto& entry : offscreen_pool_) {
-        if (!entry.in_use) {
-            if (entry.target.GetWidth() != width || entry.target.GetHeight() != height) {
-                entry.target.Create(width, height, GL_LINEAR, GL_CLAMP_TO_EDGE);
+        if (entry && !entry->in_use) {
+            if (entry->target.GetWidth() != width || entry->target.GetHeight() != height) {
+                entry->target.Create(width, height, GL_LINEAR, GL_CLAMP_TO_EDGE);
                 draw_cache_.InvalidateTextureUnit0();
             }
-            entry.in_use = true;
-            return &entry.target;
+            entry->in_use = true;
+            return &entry->target;
         }
     }
-    offscreen_pool_.emplace_back();
-    auto& entry = offscreen_pool_.back();
-    entry.target.Create(width, height, GL_LINEAR, GL_CLAMP_TO_EDGE);
+    auto entry = std::make_unique<OffscreenPoolEntry>();
+    entry->target.Create(width, height, GL_LINEAR, GL_CLAMP_TO_EDGE);
     draw_cache_.InvalidateTextureUnit0();
-    entry.in_use = true;
-    return &entry.target;
+    entry->in_use = true;
+    RenderTargetGL33* ptr = &entry->target;
+    offscreen_pool_.push_back(std::move(entry));
+    return ptr;
 }
 
 void RendererGL33::ReleaseOffscreenBuffers() {
     for (auto& entry : offscreen_pool_) {
-        entry.in_use = false;
+        if (entry) {
+            entry->in_use = false;
+        }
     }
     for (auto& off : offscreen_list_) {
         off.ClearRenderTarget();
@@ -1192,6 +1195,13 @@ void RendererGL33::DrawOffscreen(OffscreenRenderTargetGL33* current_offscreen) {
 void RendererGL33::DrawOffscreenGL(const Csm::CubismModel& model, OffscreenRenderTargetGL33* offscreen) {
     RenderTargetGL33* src_rt = offscreen->GetRenderTarget();
     if (!src_rt) {
+        OffscreenRenderTargetGL33* parent = offscreen->GetOldOffscreen();
+        current_offscreen_ = parent;
+        current_fbo_ = (parent != nullptr && parent->GetRenderTarget() != nullptr)
+            ? static_cast<GLint>(parent->GetRenderTarget()->GetFbo())
+            : model_root_fbo_;
+        SetClippingContextBufferForOffscreen(nullptr);
+        SetClippingContextBufferForMask(nullptr);
         return;
     }
 
@@ -1275,8 +1285,8 @@ void RendererGL33::DrawOffscreenGL(const Csm::CubismModel& model, OffscreenRende
 
     // Release offscreen pooled RT back to pool.
     for (auto& entry : offscreen_pool_) {
-        if (&entry.target == src_rt) {
-            entry.in_use = false;
+        if (entry && &entry->target == src_rt) {
+            entry->in_use = false;
             break;
         }
     }

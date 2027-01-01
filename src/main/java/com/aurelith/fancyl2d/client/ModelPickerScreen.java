@@ -13,6 +13,7 @@ import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
@@ -48,6 +49,7 @@ final class ModelPickerScreen extends Screen {
     private static final int COL_TEXT = 0xFFFFFFFF;
     private static final int COL_TEXT_SUB = 0xFFA8A3B8;
     private static final int COL_TEXT_MUTED = 0xFF7B7690;
+    private static final int COL_ERROR = 0xFFFF8A8A;
     private static final int COL_BADGE_BUILTIN_BG = 0x553B7EA1;
     private static final int COL_BADGE_BUILTIN_FG = 0xFFAEE8FF;
     private static final int COL_BADGE_CURRENT_BG = 0x557654B8;
@@ -67,6 +69,8 @@ final class ModelPickerScreen extends Screen {
     private final Consumer<String> select;
     private final ConcurrentHashMap<String, ModelMetadata> metadataCache = new ConcurrentHashMap<>();
     private final Set<String> metadataLoading = ConcurrentHashMap.newKeySet();
+    private final Set<String> metadataFailed = ConcurrentHashMap.newKeySet();
+    private final AtomicInteger metadataGeneration = new AtomicInteger();
     private final PreviewCamera camera = new PreviewCamera();
 
     private List<ModelChoice> models = List.of();
@@ -312,8 +316,10 @@ final class ModelPickerScreen extends Screen {
     }
 
     private void refreshAll() {
+        metadataGeneration.incrementAndGet();
         metadataCache.clear();
         metadataLoading.clear();
+        metadataFailed.clear();
         String previousSelected = selectedId;
         rescanModels();
         clampScroll();
@@ -345,21 +351,32 @@ final class ModelPickerScreen extends Screen {
     private void ensureMetadataRequested(ModelChoice choice) {
         if (choice == null) return;
         String id = choice.path();
-        if (metadataCache.containsKey(id) || !metadataLoading.add(id)) return;
+        if (metadataCache.containsKey(id) || metadataFailed.contains(id) || !metadataLoading.add(id)) return;
+        int gen = metadataGeneration.get();
         Thread.ofVirtual().name("FancyL2D Metadata reader").start(() -> {
             try {
                 Path jsonPath = choice.builtin()
                     ? ModelSource.extractBuiltinModel(Live2DPaths.builtinModelDir())
                         .resolve(ModelSource.DEFAULT_FILE)
                     : choice.resolvedFile();
+                if (metadataGeneration.get() != gen) return;
                 if (jsonPath != null) {
                     ModelMetadata meta = ModelMetadata.read(jsonPath, id, choice.builtin());
-                    metadataCache.put(id, meta);
+                    if (metadataGeneration.get() == gen) {
+                        metadataCache.put(id, meta);
+                    }
+                } else if (metadataGeneration.get() == gen) {
+                    metadataFailed.add(id);
                 }
             } catch (IOException | RuntimeException ex) {
+                if (metadataGeneration.get() == gen) {
+                    metadataFailed.add(id);
+                }
                 FancyL2D.LOGGER.warn("Could not read metadata for Live2D model {}", id, ex);
             } finally {
-                metadataLoading.remove(id);
+                if (metadataGeneration.get() == gen) {
+                    metadataLoading.remove(id);
+                }
             }
         });
     }
@@ -488,8 +505,10 @@ final class ModelPickerScreen extends Screen {
                     graphics.text(font, pathText, listX + 6, ry + 15, COL_TEXT_MUTED, false);
 
                     if (isHovered) {
-                        graphics.setTooltipForNextFrame(
-                            Component.literal(choice.name() + "\n" + pathLabel), mouseX, mouseY);
+                        graphics.setComponentTooltipForNextFrame(
+                            font,
+                            List.of(Component.literal(choice.name()), Component.literal(pathLabel)),
+                            mouseX, mouseY);
                     }
                 }
             }
@@ -558,8 +577,11 @@ final class ModelPickerScreen extends Screen {
         try {
             if (meta == null) {
                 graphics.text(font, font.plainSubstrByWidth(choice.name(), bodyW), bodyX, bodyY, COL_TEXT, false);
-                graphics.text(font, Component.translatable("fancyl2d.picker.loading_metadata"),
-                    bodyX, bodyY + 13, COL_TEXT_SUB, false);
+                boolean failed = metadataFailed.contains(choice.path());
+                Component status = failed
+                    ? Component.translatable("fancyl2d.load_error")
+                    : Component.translatable("fancyl2d.picker.loading_metadata");
+                graphics.text(font, status, bodyX, bodyY + 13, failed ? COL_ERROR : COL_TEXT_SUB, false);
                 return;
             }
 
@@ -856,7 +878,10 @@ final class ModelPickerScreen extends Screen {
             }
             if (draggingPreview) {
                 draggingPreview = false;
-                if (dragDistance < 3.0 && previewInstance != null && previewInstance.ready() && lastDrawRect != null) {
+                if (dragDistance < 3.0 && previewInstance != null && previewInstance.ready() && lastDrawRect != null
+                    && isInside(event.x(), event.y(), previewViewX, previewViewY, previewViewW, previewViewH)
+                    && isInside(event.x(), event.y(), lastDrawRect.x(), lastDrawRect.y(),
+                        lastDrawRect.width(), lastDrawRect.height())) {
                     float normX = (float) Math.clamp(
                         2.0 * (event.x() - lastDrawRect.x()) / lastDrawRect.width() - 1.0, -1.0, 1.0);
                     float normY = (float) Math.clamp(
