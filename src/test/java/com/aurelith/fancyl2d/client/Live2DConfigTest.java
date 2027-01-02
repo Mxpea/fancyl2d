@@ -475,4 +475,45 @@ class Live2DConfigTest {
 
         assertEquals(List.of("Happy", "Shy"), catalog.expressions());
     }
+
+    @Test void jsonReadersStripUtf8Bom() throws IOException {
+        Path bomDir = Files.createDirectory(temporary.resolve("bom-model")).toRealPath();
+        Path modelJson = bomDir.resolve("bom.model3.json");
+        String body = """
+            {
+              "Version": 3,
+              "Name": "BomDragon",
+              "FileReferences": {
+                "Moc": "bom.moc3",
+                "Textures": [],
+                "Motions": {
+                  "Tap": [ { "File": "motions/wave.motion3.json" } ]
+                },
+                "Expressions": [
+                  { "Name": "Smile", "File": "exp/smile.exp3.json" }
+                ]
+              }
+            }
+            """;
+        byte[] utf8 = body.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        byte[] withBom = new byte[utf8.length + 3];
+        withBom[0] = (byte) 0xEF;
+        withBom[1] = (byte) 0xBB;
+        withBom[2] = (byte) 0xBF;
+        System.arraycopy(utf8, 0, withBom, 3, utf8.length);
+        Files.write(modelJson, withBom);
+
+        ModelActionCatalog catalog = ModelActionCatalog.read(modelJson);
+        assertTrue(catalog.hasMotions());
+        assertEquals("wave", catalog.motionLabel("Tap", 0));
+        assertEquals(List.of("Smile"), catalog.expressions());
+
+        assertEquals("BomDragon", ModelDisplayName.read(modelJson));
+
+        ModelMetadata meta = ModelMetadata.read(modelJson, "bom-model/bom.model3.json", false);
+        assertEquals("BomDragon", meta.displayName());
+        assertEquals(1, meta.motionGroupCount());
+        assertEquals(1, meta.motionCount());
+        assertEquals(1, meta.expressionCount());
+    }
 }

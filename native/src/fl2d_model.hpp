@@ -103,6 +103,7 @@ public:
 private:
     int32_t EnsureGlResourcesProgressive(std::string& err);
     Csm::CubismMatrix44 ComputeMvp(float* out_bottom_offset_px = nullptr) const;
+    bool StartMotionEntry(const std::string& group, size_t index, Csm::ACubismMotion* motion, Csm::csmInt32 priority);
     bool StartRandomMotion(const std::string& group, Csm::csmInt32 priority);
     bool StartExpression(const std::string& name);
     bool StartRandomExpression();

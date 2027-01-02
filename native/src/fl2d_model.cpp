@@ -466,6 +466,11 @@ bool FancyL2DModel::LoadFromDisk(
             if (group_name == nullptr) continue;
             const Csm::csmInt32 count = setting.GetMotionCount(group_name);
             auto& list = motions_[group_name];
+            for (auto* old : list) {
+                if (old) {
+                    Csm::ACubismMotion::Delete(old);
+                }
+            }
             list.assign(static_cast<size_t>(std::max<Csm::csmInt32>(0, count)), nullptr);
             for (Csm::csmInt32 i = 0; i < count; ++i) {
                 const char* file = setting.GetMotionFileName(group_name, i);
@@ -485,9 +490,6 @@ bool FancyL2DModel::LoadFromDisk(
                     nullptr, nullptr,
                     &setting, group_name, i);
                 if (motion) {
-                    if (std::strcmp(group_name, "Idle") == 0) {
-                        static_cast<Csm::CubismMotion*>(motion)->SetLoop(true);
-                    }
                     list[static_cast<size_t>(i)] = motion;
                 }
             }
@@ -857,6 +859,26 @@ void FancyL2DModel::UpdateEntranceState() {
     leg_y_ = static_cast<float>(entrance_dir_y_) * feet * 0.12f;
 }
 
+bool FancyL2DModel::StartMotionEntry(
+    const std::string& group,
+    size_t index,
+    Csm::ACubismMotion* motion,
+    Csm::csmInt32 priority) {
+    if (!motion || !_motionManager) {
+        return false;
+    }
+    motion->SetLoop(priority == kPriorityIdle && group == "Idle");
+    const auto entry_handle = _motionManager->StartMotionPriority(motion, false, priority);
+    if (entry_handle == Csm::InvalidMotionQueueEntryHandleValue) {
+        return false;
+    }
+    if (priority != kPriorityIdle) {
+        last_random_motion_group_ = group;
+        last_random_motion_index_ = static_cast<int32_t>(index);
+    }
+    return true;
+}
+
 bool FancyL2DModel::StartRandomMotion(const std::string& group, Csm::csmInt32 priority) {
     auto it = motions_.find(group);
     if (it == motions_.end() || it->second.empty() || !_motionManager) {
@@ -887,10 +909,7 @@ bool FancyL2DModel::StartRandomMotion(const std::string& group, Csm::csmInt32 pr
         std::uniform_int_distribution<size_t> dist(0, pick_from.size() - 1);
         chosen = pick_from[dist(rng_)];
     }
-    _motionManager->StartMotionPriority(it->second[chosen], false, priority);
-    last_random_motion_group_ = group;
-    last_random_motion_index_ = static_cast<int32_t>(chosen);
-    return true;
+    return StartMotionEntry(group, chosen, it->second[chosen], priority);
 }
 
 bool FancyL2DModel::StartExpression(const std::string& name) {
@@ -898,7 +917,9 @@ bool FancyL2DModel::StartExpression(const std::string& name) {
     if (it == expressions_.end() || !it->second || !_expressionManager) {
         return false;
     }
-    _expressionManager->StartMotion(it->second, false);
+    if (_expressionManager->StartMotion(it->second, false) == Csm::InvalidMotionQueueEntryHandleValue) {
+        return false;
+    }
     last_random_expression_ = name;
     return true;
 }
@@ -934,7 +955,9 @@ bool FancyL2DModel::StartRandomExpression() {
             chosen_idx = dist(rng_);
         }
     }
-    _expressionManager->StartMotion(candidates[chosen_idx].second, false);
+    if (_expressionManager->StartMotion(candidates[chosen_idx].second, false) == Csm::InvalidMotionQueueEntryHandleValue) {
+        return false;
+    }
     last_random_expression_ = candidates[chosen_idx].first;
     return true;
 }
@@ -1252,10 +1275,7 @@ int32_t FancyL2DModel::PlayMotion(const char* group, int32_t index) {
         }
         const auto& [chosen_group, chosen_index] = candidates[chosen];
         auto* motion = motions_[chosen_group][chosen_index];
-        _motionManager->StartMotionPriority(motion, false, kPriorityNormal);
-        last_random_motion_group_ = chosen_group;
-        last_random_motion_index_ = static_cast<int32_t>(chosen_index);
-        return 1;
+        return StartMotionEntry(chosen_group, chosen_index, motion, kPriorityNormal) ? 1 : 0;
     }
 
     if (index < 0) {
@@ -1270,10 +1290,7 @@ int32_t FancyL2DModel::PlayMotion(const char* group, int32_t index) {
     if (slot >= it->second.size() || it->second[slot] == nullptr) {
         return 0;
     }
-    _motionManager->StartMotionPriority(it->second[slot], false, kPriorityNormal);
-    last_random_motion_group_ = group;
-    last_random_motion_index_ = index;
-    return 1;
+    return StartMotionEntry(group, slot, it->second[slot], kPriorityNormal) ? 1 : 0;
 }
 
 int32_t FancyL2DModel::SetExpression(const char* name) {

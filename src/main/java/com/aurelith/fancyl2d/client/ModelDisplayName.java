@@ -37,7 +37,7 @@ final class ModelDisplayName {
         try (var input = Files.newInputStream(file)) {
             byte[] content = input.readNBytes(MAX_METADATA_BYTES + 1);
             if (content.length <= MAX_METADATA_BYTES) {
-                JsonElement parsed = JsonParser.parseString(new String(content, StandardCharsets.UTF_8));
+                JsonElement parsed = JsonParser.parseString(ModelActionCatalog.decodeUtf8(content));
                 if (parsed instanceof JsonObject object) return object;
             }
         } catch (IOException | JsonParseException ignored) {

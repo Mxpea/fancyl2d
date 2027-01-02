@@ -89,7 +89,7 @@ record ModelActionCatalog(List<MotionGroup> motionGroups, List<String> expressio
         }
         JsonObject json;
         try {
-            JsonElement parsed = JsonParser.parseString(new String(content, StandardCharsets.UTF_8));
+            JsonElement parsed = JsonParser.parseString(decodeUtf8(content));
             if (!(parsed instanceof JsonObject obj)) {
                 return EMPTY;
             }
@@ -145,6 +145,14 @@ record ModelActionCatalog(List<MotionGroup> motionGroups, List<String> expressio
             return EMPTY;
         }
         return new ModelActionCatalog(List.copyOf(groups), List.copyOf(expressionNames));
+    }
+
+    static String decodeUtf8(byte[] content) {
+        int offset = (content.length >= 3
+            && (content[0] & 0xFF) == 0xEF
+            && (content[1] & 0xFF) == 0xBB
+            && (content[2] & 0xFF) == 0xBF) ? 3 : 0;
+        return new String(content, offset, content.length - offset, StandardCharsets.UTF_8);
     }
 
     private static String stemFromFile(String file) {

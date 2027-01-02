@@ -718,6 +718,17 @@ int main(int argc, char** argv) {
         CHECK(fl2d_set_expression(sh, "Missing") == 0, "Missing expression must return 0");
         CHECK(fl2d_set_expression(sh, nullptr) == 1, "random expression should start");
         fl2d_update(sh, 0.016f);
+
+        // Playing "Idle" explicitly via fl2d_play_motion must play once (non-looping)
+        // and must not permanently lock out subsequent clicks when idle=0.
+        Fl2dConfig no_idle_cfg{1.0f, 0.65f, 0.0f, 0.0f, 0, 1, 0};
+        fl2d_set_config(sh, &no_idle_cfg);
+        CHECK(fl2d_play_motion(sh, "Idle", 0) == 1, "explicit Idle[0] should start");
+        for (int step = 0; step < 20; ++step) {
+            fl2d_update(sh, 0.1f);
+        }
+        CHECK(fl2d_play_motion(sh, "TapBody", 0) == 1, "TapBody[0] after explicit Idle must start");
+        CHECK(fl2d_play_motion(sh, "TapBody", 1) == 1, "rapid TapBody[1] interrupt must start");
         fl2d_destroy_model(sh);
         CHECK(before.equals(CapturedGlState::capture(), "after synthetic action model destroy"),
               "GL state corrupted by synthetic action model");

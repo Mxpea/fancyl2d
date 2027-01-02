@@ -362,7 +362,7 @@ record ModelMetadata(
         try (InputStream input = Files.newInputStream(file)) {
             byte[] content = input.readNBytes(MAX_JSON_BYTES + 1);
             if (content.length <= MAX_JSON_BYTES) {
-                JsonElement parsed = JsonParser.parseString(new String(content, StandardCharsets.UTF_8));
+                JsonElement parsed = JsonParser.parseString(ModelActionCatalog.decodeUtf8(content));
                 if (parsed instanceof JsonObject obj) return obj;
             }
         } catch (IOException | JsonParseException ignored) {
