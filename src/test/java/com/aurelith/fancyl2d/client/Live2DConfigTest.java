@@ -369,4 +369,110 @@ class Live2DConfigTest {
         assertEquals(0.0, cam.panX(), 1e-6);
         assertEquals(0.0, cam.panY(), 1e-6);
     }
+
+    @Test void clickActionSerializesParsesAndMigratesLegacy() {
+        assertEquals("none", Live2DClickAction.NONE.serialize());
+        assertEquals("default", Live2DClickAction.DEFAULT.serialize());
+        assertEquals("squash_blink", Live2DClickAction.SQUASH_BLINK.serialize());
+        assertEquals("dialogue", Live2DClickAction.DIALOGUE.serialize());
+        assertEquals("motion", Live2DClickAction.RANDOM_MOTION.serialize());
+        assertEquals("expression", Live2DClickAction.RANDOM_EXPRESSION.serialize());
+
+        var groupEmpty = Live2DClickAction.motionGroup("");
+        assertEquals("motion_group:", groupEmpty.serialize());
+        assertEquals(groupEmpty, Live2DClickAction.fromId(groupEmpty.serialize(), Live2DClickAction.NONE));
+
+        var itemEmpty = Live2DClickAction.motionItem("", 2);
+        assertEquals("motion_item:2:", itemEmpty.serialize());
+        assertEquals(itemEmpty, Live2DClickAction.fromId(itemEmpty.serialize(), Live2DClickAction.NONE));
+
+        var complexGroup = Live2DClickAction.motionGroup("组:A B");
+        assertEquals("motion_group:组:A B", complexGroup.serialize());
+        assertEquals(complexGroup, Live2DClickAction.fromId(complexGroup.serialize(), Live2DClickAction.NONE));
+
+        var complexItem = Live2DClickAction.motionItem("Tap:Head 2", 3);
+        assertEquals("motion_item:3:Tap:Head 2", complexItem.serialize());
+        assertEquals(complexItem, Live2DClickAction.fromId(complexItem.serialize(), Live2DClickAction.NONE));
+
+        var complexExpr = Live2DClickAction.expression("表情:开心 Smile");
+        assertEquals("expression:表情:开心 Smile", complexExpr.serialize());
+        assertEquals(complexExpr, Live2DClickAction.fromId(complexExpr.serialize(), Live2DClickAction.NONE));
+
+        // Uppercase/trimmed keyword fallback
+        assertEquals(Live2DClickAction.SQUASH_BLINK, Live2DClickAction.fromId("  SQUASH_BLINK ", Live2DClickAction.NONE));
+        assertEquals(Live2DClickAction.RANDOM_MOTION, Live2DClickAction.fromId("motion", Live2DClickAction.NONE));
+        assertEquals(Live2DClickAction.RANDOM_EXPRESSION, Live2DClickAction.fromId("expression", Live2DClickAction.NONE));
+
+        // Malformed inputs return fallback
+        assertEquals(Live2DClickAction.NONE, Live2DClickAction.fromId("bogus", Live2DClickAction.NONE));
+        assertEquals(Live2DClickAction.NONE, Live2DClickAction.fromId("motion_item:-1:Tap", Live2DClickAction.NONE));
+        assertEquals(Live2DClickAction.NONE, Live2DClickAction.fromId("motion_item:abc:Tap", Live2DClickAction.NONE));
+        assertEquals(Live2DClickAction.NONE, Live2DClickAction.fromId("motion_item:1", Live2DClickAction.NONE));
+
+        // Legacy migration
+        assertEquals(Live2DClickAction.DEFAULT, Live2DClickAction.resolveLeft(null, true));
+        assertEquals(Live2DClickAction.NONE, Live2DClickAction.resolveLeft(null, false));
+        assertEquals(Live2DClickAction.DIALOGUE, Live2DClickAction.resolveLeft("dialogue", true));
+        assertEquals(Live2DClickAction.DIALOGUE, Live2DClickAction.resolveRight(null));
+        assertEquals(Live2DClickAction.SQUASH_BLINK, Live2DClickAction.resolveRight("squash_blink"));
+        assertTrue(Live2DClickAction.DEFAULT.usesNativeTapFallback());
+        assertFalse(Live2DClickAction.SQUASH_BLINK.usesNativeTapFallback());
+    }
+
+    @Test void modelActionCatalogReadsBuiltinAndSyntheticModels() throws IOException {
+        ModelActionCatalog builtin = ModelActionCatalog.load(temporary, ModelSource.DEFAULT_ID);
+        assertFalse(builtin.hasMotions());
+        assertFalse(builtin.hasExpressions());
+
+        Path modelJson = temporary.resolve("catalog.model3.json");
+        Files.writeString(modelJson, """
+            {
+              "Version": 3,
+              "FileReferences": {
+                "Motions": {
+                  "TapBody": [
+                    { "File": "motions/wave.motion3.json" },
+                    { "File": "" },
+                    { "Name": "跳起来", "File": "motions\\\\jump.json" }
+                  ],
+                  "": [
+                    { "File": "default_idle.motion3.json" }
+                  ],
+                  "Empty": [
+                    { "File": "   " }
+                  ]
+                },
+                "Expressions": [
+                  { "Name": "Happy", "File": "exp/happy.exp3.json" },
+                  { "Name": "Happy", "File": "exp/happy_dup.exp3.json" },
+                  { "Name": "Shy", "File": "exp/shy.exp3.json" },
+                  { "Name": " ", "File": "exp/blank.exp3.json" }
+                ]
+              }
+            }
+            """);
+
+        ModelActionCatalog catalog = ModelActionCatalog.read(modelJson);
+        assertTrue(catalog.hasMotions());
+        assertTrue(catalog.hasExpressions());
+        assertEquals(2, catalog.motionGroups().size());
+
+        var tapBody = catalog.motionGroups().get(0);
+        assertEquals("TapBody", tapBody.name());
+        assertEquals(2, tapBody.items().size());
+        assertEquals(0, tapBody.items().get(0).index());
+        assertEquals("wave", tapBody.items().get(0).label());
+        assertEquals(2, tapBody.items().get(1).index());
+        assertEquals("跳起来", tapBody.items().get(1).label());
+        assertEquals("wave", catalog.motionLabel("TapBody", 0));
+        assertNull(catalog.motionLabel("TapBody", 1));
+        assertEquals("跳起来", catalog.motionLabel("TapBody", 2));
+
+        var unnamed = catalog.motionGroups().get(1);
+        assertEquals("", unnamed.name());
+        assertEquals(1, unnamed.items().size());
+        assertEquals("default_idle", unnamed.items().get(0).label());
+
+        assertEquals(List.of("Happy", "Shy"), catalog.expressions());
+    }
 }

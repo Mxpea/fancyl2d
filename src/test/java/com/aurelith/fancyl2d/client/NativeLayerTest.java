@@ -198,6 +198,12 @@ class NativeLayerTest {
                 api.startEntrance(model, -1, 0, 500);
                 api.setDragging(model, 0.4f, -0.2f);
                 assertTrue(api.onTap(model, 0.0f, 0.0f));
+                assertTrue(api.triggerReaction(model));
+                assertFalse(api.playMotion(model, null, -1));
+                assertFalse(api.playMotion(model, "TapBody", 0));
+                assertFalse(api.playMotion(model, "", 0));
+                assertFalse(api.setExpression(model, null));
+                assertFalse(api.setExpression(model, "Happy"));
                 api.update(model, 0.016f);
                 assertEquals(0, api.render(model), () -> "render failed: " + api.lastError());
                 assertEquals("", api.lastError());

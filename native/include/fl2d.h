@@ -102,6 +102,33 @@ FL2D_API void fl2d_set_dragging(void* handle, float x, float y);
 FL2D_API int32_t fl2d_on_tap(void* handle, float x, float y);
 
 /**
+ * Unconditionally trigger the squash+blink click reaction (ignoring HitAreas
+ * and the interactive config flag).
+ * Returns 1 if triggered, 0 otherwise.
+ */
+FL2D_API int32_t fl2d_trigger_reaction(void* handle);
+
+/**
+ * Play a loaded motion at kPriorityNormal.
+ * - If group is NULL: plays a random valid motion across non-"Idle" groups
+ *   (falling back to "Idle" if only "Idle" exists), avoiding immediate repeat.
+ * - If group is non-NULL (including "" for the unnamed group) and index < 0:
+ *   plays a random valid motion in that group, avoiding immediate repeat.
+ * - If group is non-NULL and index >= 0: plays the motion at that exact
+ *   .model3.json slot index in the group.
+ * Returns 1 if a motion was started, 0 otherwise.
+ */
+FL2D_API int32_t fl2d_play_motion(void* handle, const char* group, int32_t index);
+
+/**
+ * Apply a loaded expression by name.
+ * - If name is NULL or empty: plays a random expression, avoiding immediate repeat.
+ * - Otherwise applies the named expression.
+ * Returns 1 if started, 0 otherwise.
+ */
+FL2D_API int32_t fl2d_set_expression(void* handle, const char* name);
+
+/**
  * Render the model (including clipping masks and blend offscreens) into its
  * offscreen FBO. Saves and restores all modified OpenGL state.
  * Performs progressive texture upload on the first frame(s).

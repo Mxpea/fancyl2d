@@ -29,6 +29,10 @@ record ModelSource(String fileName, Path directory) {
         return LEGACY_ID.equals(id) ? DEFAULT_ID : id;
     }
 
+    static InputStream openBuiltinModelJson() {
+        return ModelSource.class.getResourceAsStream(BUILTIN_ROOT + DEFAULT_FILE);
+    }
+
     static ModelSource resolve(Path localRoot, String id) throws IOException {
         if (DEFAULT_ID.equals(normalizeId(id))) return new ModelSource(DEFAULT_FILE, null);
         if (!id.toLowerCase(Locale.ROOT).endsWith(".model3.json")) {

@@ -196,6 +196,36 @@ final class NativeLive2DInstance implements AutoCloseable {
         }
     }
 
+    boolean triggerReaction() {
+        try (NativeRuntime.NativeLease lease = NativeRuntime.acquireLease()) {
+            if (lease == null) return false;
+            synchronized (lifecycleLock) {
+                if (closed || handle.equals(MemorySegment.NULL)) return false;
+                return lease.api().triggerReaction(handle);
+            }
+        }
+    }
+
+    boolean playMotion(String group, int index) {
+        try (NativeRuntime.NativeLease lease = NativeRuntime.acquireLease()) {
+            if (lease == null) return false;
+            synchronized (lifecycleLock) {
+                if (closed || handle.equals(MemorySegment.NULL)) return false;
+                return lease.api().playMotion(handle, group, index);
+            }
+        }
+    }
+
+    boolean setExpression(String name) {
+        try (NativeRuntime.NativeLease lease = NativeRuntime.acquireLease()) {
+            if (lease == null) return false;
+            synchronized (lifecycleLock) {
+                if (closed || handle.equals(MemorySegment.NULL)) return false;
+                return lease.api().setExpression(handle, name);
+            }
+        }
+    }
+
     boolean renderAndDraw(GuiGraphicsExtractor graphics, int x, int y, int width, int height,
                           int surfaceWidth, int surfaceHeight, float opacity) {
         RenderSystem.assertOnRenderThread();

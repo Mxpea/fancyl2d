@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <string>
 #include <thread>
@@ -597,9 +598,133 @@ int main(int argc, char** argv) {
           "Expected auto_crop=1 to fill strictly more visible pixels than auto_crop=0 on 320x400 portrait FBO");
     CHECK(pma_violations2 == 0, "Expected premultiplied alpha invariant at 320x400");
 
-    // Test 7: destroy & shutdown
+    CHECK(fl2d_trigger_reaction(nullptr) == 0, "fl2d_trigger_reaction(nullptr) must return 0");
+    CHECK(fl2d_trigger_reaction(handle) == 1, "fl2d_trigger_reaction(handle) must return 1");
+    CHECK(fl2d_play_motion(nullptr, nullptr, -1) == 0, "fl2d_play_motion(nullptr) must return 0");
+    CHECK(fl2d_play_motion(handle, nullptr, -1) == 0, "Aurelith_82L has no motions");
+    CHECK(fl2d_play_motion(handle, "TapBody", 0) == 0, "Aurelith_82L has no TapBody motion");
+    CHECK(fl2d_set_expression(nullptr, nullptr) == 0, "fl2d_set_expression(nullptr) must return 0");
+    CHECK(fl2d_set_expression(handle, nullptr) == 0, "Aurelith_82L has no expressions");
+    CHECK(fl2d_set_expression(handle, "Happy") == 0, "Aurelith_82L has no Happy expression");
+
+    // Test 7: destroy main handle
     fl2d_destroy_model(handle);
     CHECK(before.equals(CapturedGlState::capture(), "after fl2d_destroy_model"), "GL state corrupted by destroy");
+
+    // Test 7b: synthetic model with motions (including unnamed "" group) and expressions
+    {
+        struct TempDirGuard {
+            std::filesystem::path dir;
+            ~TempDirGuard() {
+                std::error_code ec;
+                std::filesystem::remove_all(dir, ec);
+            }
+        } guard{std::filesystem::temp_directory_path() / "fl2d_smoke_actions_tmp"};
+
+        std::error_code ec;
+        std::filesystem::remove_all(guard.dir, ec);
+        std::filesystem::create_directories(guard.dir);
+
+        const auto src_dir = fl2d::path_from_utf8(model_dir);
+        std::filesystem::copy_file(src_dir / "Aurelith_82L.moc3", guard.dir / "test.moc3",
+                                   std::filesystem::copy_options::overwrite_existing);
+
+        // Minimal 1x1 white PNG
+        static const uint8_t kTinyPng[] = {
+            0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+            0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+            0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+            0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4, 0x89,
+            0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41, 0x54,
+            0x78, 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00, 0x05, 0x00, 0x01,
+            0x0D, 0x0A, 0x2D, 0xB4,
+            0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44,
+            0xAE, 0x42, 0x60, 0x82
+        };
+        {
+            std::ofstream out(guard.dir / "tiny.png", std::ios::binary);
+            out.write(reinterpret_cast<const char*>(kTinyPng), sizeof(kTinyPng));
+        }
+
+        auto write_text = [&](const char* name, const char* content) {
+            std::ofstream out(guard.dir / name, std::ios::binary);
+            out << content;
+        };
+
+        const char* kMotionJson = R"JSON({
+  "Version": 3,
+  "Meta": {
+    "Duration": 1.0,
+    "Fps": 30.0,
+    "Loop": false,
+    "AreBeziersRestricted": true,
+    "CurveCount": 1,
+    "TotalSegmentCount": 1,
+    "TotalPointCount": 2,
+    "UserDataCount": 0,
+    "TotalUserDataSize": 0
+  },
+  "Curves": [
+    { "Target": "Parameter", "Id": "ParamAngleX", "Segments": [0.0, 0.0, 0, 1.0, 0.0] }
+  ]
+})JSON";
+        write_text("m0.motion3.json", kMotionJson);
+        write_text("m1.motion3.json", kMotionJson);
+        write_text("idle.motion3.json", kMotionJson);
+        write_text("def.motion3.json", kMotionJson);
+        write_text("happy.exp3.json", R"JSON({
+  "Type": "Live2D Expression",
+  "Parameters": [ { "Id": "ParamAngleX", "Value": 0.0, "Blend": "Add" } ]
+})JSON");
+        write_text("shy.exp3.json", R"JSON({
+  "Type": "Live2D Expression",
+  "Parameters": [ { "Id": "ParamAngleY", "Value": 0.0, "Blend": "Add" } ]
+})JSON");
+        write_text("synth.model3.json", R"JSON({
+  "Version": 3,
+  "FileReferences": {
+    "Moc": "test.moc3",
+    "Textures": ["tiny.png"],
+    "Motions": {
+      "TapBody": [
+        { "File": "m0.motion3.json" },
+        { "File": "m1.motion3.json" }
+      ],
+      "Idle": [
+        { "File": "idle.motion3.json" }
+      ],
+      "": [
+        { "File": "def.motion3.json" }
+      ]
+    },
+    "Expressions": [
+      { "Name": "Happy", "File": "happy.exp3.json" },
+      { "Name": "Shy", "File": "shy.exp3.json" }
+    ]
+  }
+})JSON");
+
+        const auto synth_dir_u8 = guard.dir.u8string();
+        const std::string synth_dir_str(reinterpret_cast<const char*>(synth_dir_u8.data()), synth_dir_u8.size());
+        void* sh = fl2d_create_model(synth_dir_str.c_str(), "synth.model3.json");
+        CHECK(sh != nullptr, std::string("synthetic model load failed: ") + fl2d_last_error());
+        CHECK(fl2d_play_motion(sh, "TapBody", 0) == 1, "TapBody[0] should start");
+        CHECK(fl2d_play_motion(sh, "TapBody", 1) == 1, "TapBody[1] should start");
+        CHECK(fl2d_play_motion(sh, "TapBody", 2) == 0, "TapBody[2] out of range must return 0");
+        CHECK(fl2d_play_motion(sh, "TapBody", -1) == 1, "TapBody random should start");
+        CHECK(fl2d_play_motion(sh, "", 0) == 1, "unnamed '' group [0] should start");
+        CHECK(fl2d_play_motion(sh, nullptr, -1) == 1, "global random motion should start");
+        CHECK(fl2d_set_expression(sh, "Happy") == 1, "Happy expression should start");
+        CHECK(fl2d_set_expression(sh, "Missing") == 0, "Missing expression must return 0");
+        CHECK(fl2d_set_expression(sh, nullptr) == 1, "random expression should start");
+        fl2d_update(sh, 0.016f);
+        fl2d_destroy_model(sh);
+        CHECK(before.equals(CapturedGlState::capture(), "after synthetic action model destroy"),
+              "GL state corrupted by synthetic action model");
+        std::cout << "[PASS] synthetic motion/expression action tests\n";
+    }
+
+    // Test 8: shutdown
     fl2d_shutdown();
     CHECK(before.equals(CapturedGlState::capture(), "after fl2d_shutdown"), "GL state corrupted by shutdown");
     CHECK(glGetError() == GL_NO_ERROR, "GL error after shutdown");

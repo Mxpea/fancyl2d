@@ -90,6 +90,9 @@ public:
     void SetDragging(float x, float y) override;
     void Update(float delta_seconds);
     int32_t OnTap(float x, float y);
+    int32_t TriggerReaction();
+    int32_t PlayMotion(const char* group, int32_t index);
+    int32_t SetExpression(const char* name);
 
     // Render-thread only (caller must hold GlStateGuard).
     uint32_t ResizeFbo(int32_t width, int32_t height, std::string& err);
@@ -100,8 +103,9 @@ public:
 private:
     int32_t EnsureGlResourcesProgressive(std::string& err);
     Csm::CubismMatrix44 ComputeMvp(float* out_bottom_offset_px = nullptr) const;
-    void StartRandomMotion(const std::string& group, Csm::csmInt32 priority);
-    void StartExpression(const std::string& name);
+    bool StartRandomMotion(const std::string& group, Csm::csmInt32 priority);
+    bool StartExpression(const std::string& name);
+    bool StartRandomExpression();
     float NextBlinkInterval();
     void ApplyInertiaChannel(const InertiaChannel& ch, float value);
     void UpdateEntranceState();
@@ -127,6 +131,9 @@ private:
     std::map<std::string, std::vector<Csm::ACubismMotion*>> motions_;
     std::map<std::string, Csm::ACubismMotion*> expressions_;
     std::vector<HitAreaEntry> hit_areas_;
+    std::string last_random_motion_group_;
+    int32_t last_random_motion_index_ = -1;
+    std::string last_random_expression_;
 
     // Canvas info from csmReadCanvasInfo.
     float canvas_width_px_ = 1.0f;

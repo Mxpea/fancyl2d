@@ -290,7 +290,9 @@ FancyL2DModel::~FancyL2DModel() {
 
     for (auto& kv : motions_) {
         for (auto* motion : kv.second) {
-            Csm::ACubismMotion::Delete(motion);
+            if (motion) {
+                Csm::ACubismMotion::Delete(motion);
+            }
         }
     }
     motions_.clear();
@@ -457,13 +459,14 @@ bool FancyL2DModel::LoadFromDisk(
             }
         }
 
-        // Motions (optional).
+        // Motions (optional). Preserve exact .model3.json slot indices and allow unnamed "" group.
         const Csm::csmInt32 group_count = setting.GetMotionGroupCount();
         for (Csm::csmInt32 g = 0; g < group_count; ++g) {
             const char* group_name = setting.GetMotionGroupName(g);
-            if (!is_non_empty(group_name)) continue;
+            if (group_name == nullptr) continue;
             const Csm::csmInt32 count = setting.GetMotionCount(group_name);
             auto& list = motions_[group_name];
+            list.assign(static_cast<size_t>(std::max<Csm::csmInt32>(0, count)), nullptr);
             for (Csm::csmInt32 i = 0; i < count; ++i) {
                 const char* file = setting.GetMotionFileName(group_name, i);
                 if (!is_non_empty(file)) continue;
@@ -485,7 +488,7 @@ bool FancyL2DModel::LoadFromDisk(
                     if (std::strcmp(group_name, "Idle") == 0) {
                         static_cast<Csm::CubismMotion*>(motion)->SetLoop(true);
                     }
-                    list.push_back(motion);
+                    list[static_cast<size_t>(i)] = motion;
                 }
             }
         }
@@ -854,20 +857,86 @@ void FancyL2DModel::UpdateEntranceState() {
     leg_y_ = static_cast<float>(entrance_dir_y_) * feet * 0.12f;
 }
 
-void FancyL2DModel::StartRandomMotion(const std::string& group, Csm::csmInt32 priority) {
+bool FancyL2DModel::StartRandomMotion(const std::string& group, Csm::csmInt32 priority) {
     auto it = motions_.find(group);
     if (it == motions_.end() || it->second.empty() || !_motionManager) {
-        return;
+        return false;
     }
-    std::uniform_int_distribution<size_t> dist(0, it->second.size() - 1);
-    _motionManager->StartMotionPriority(it->second[dist(rng_)], false, priority);
+    std::vector<size_t> valid;
+    valid.reserve(it->second.size());
+    for (size_t i = 0; i < it->second.size(); ++i) {
+        if (it->second[i] != nullptr) {
+            valid.push_back(i);
+        }
+    }
+    if (valid.empty()) {
+        return false;
+    }
+    size_t chosen = valid[0];
+    if (valid.size() > 1) {
+        std::vector<size_t> pool;
+        if (group == last_random_motion_group_ && last_random_motion_index_ >= 0) {
+            pool.reserve(valid.size() - 1);
+            for (size_t idx : valid) {
+                if (static_cast<int32_t>(idx) != last_random_motion_index_) {
+                    pool.push_back(idx);
+                }
+            }
+        }
+        const auto& pick_from = pool.empty() ? valid : pool;
+        std::uniform_int_distribution<size_t> dist(0, pick_from.size() - 1);
+        chosen = pick_from[dist(rng_)];
+    }
+    _motionManager->StartMotionPriority(it->second[chosen], false, priority);
+    last_random_motion_group_ = group;
+    last_random_motion_index_ = static_cast<int32_t>(chosen);
+    return true;
 }
 
-void FancyL2DModel::StartExpression(const std::string& name) {
+bool FancyL2DModel::StartExpression(const std::string& name) {
     auto it = expressions_.find(name);
-    if (it != expressions_.end() && _expressionManager) {
-        _expressionManager->StartMotion(it->second, false);
+    if (it == expressions_.end() || !it->second || !_expressionManager) {
+        return false;
     }
+    _expressionManager->StartMotion(it->second, false);
+    last_random_expression_ = name;
+    return true;
+}
+
+bool FancyL2DModel::StartRandomExpression() {
+    if (expressions_.empty() || !_expressionManager) {
+        return false;
+    }
+    std::vector<std::pair<std::string, Csm::ACubismMotion*>> candidates;
+    candidates.reserve(expressions_.size());
+    for (const auto& [name, expr] : expressions_) {
+        if (expr != nullptr) {
+            candidates.emplace_back(name, expr);
+        }
+    }
+    if (candidates.empty()) {
+        return false;
+    }
+    size_t chosen_idx = 0;
+    if (candidates.size() > 1) {
+        std::vector<size_t> pool;
+        pool.reserve(candidates.size());
+        for (size_t i = 0; i < candidates.size(); ++i) {
+            if (candidates[i].first != last_random_expression_) {
+                pool.push_back(i);
+            }
+        }
+        if (!pool.empty()) {
+            std::uniform_int_distribution<size_t> dist(0, pool.size() - 1);
+            chosen_idx = pool[dist(rng_)];
+        } else {
+            std::uniform_int_distribution<size_t> dist(0, candidates.size() - 1);
+            chosen_idx = dist(rng_);
+        }
+    }
+    _expressionManager->StartMotion(candidates[chosen_idx].second, false);
+    last_random_expression_ = candidates[chosen_idx].first;
+    return true;
 }
 
 void FancyL2DModel::Update(float delta_seconds) {
@@ -1107,19 +1176,13 @@ int32_t FancyL2DModel::OnTap(float x, float y) {
     for (const auto& area : hit_areas_) {
         if (is_model_space_hit(area.drawable_id, mx, my)) {
             const std::string tap_group = "Tap" + area.name;
-            if (motions_.count(tap_group)) {
-                StartRandomMotion(tap_group, kPriorityNormal);
+            if (StartRandomMotion(tap_group, kPriorityNormal)) {
                 return 1;
             }
-            if (motions_.count("Tap")) {
-                StartRandomMotion("Tap", kPriorityNormal);
+            if (StartRandomMotion("Tap", kPriorityNormal)) {
                 return 1;
             }
-            if (area.name == "Head" && !expressions_.empty()) {
-                auto it = expressions_.begin();
-                std::uniform_int_distribution<size_t> dist(0, expressions_.size() - 1);
-                std::advance(it, static_cast<std::ptrdiff_t>(dist(rng_)));
-                StartExpression(it->first);
+            if (area.name == "Head" && StartRandomExpression()) {
                 return 1;
             }
             if (config_.interactive) {
@@ -1136,6 +1199,92 @@ int32_t FancyL2DModel::OnTap(float x, float y) {
         return 1;
     }
     return 0;
+}
+
+int32_t FancyL2DModel::TriggerReaction() {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    if (!has_model_ || !_model) {
+        return 0;
+    }
+    click_started_ = elapsed_time_;
+    return 1;
+}
+
+int32_t FancyL2DModel::PlayMotion(const char* group, int32_t index) {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    if (!has_model_ || !_model || !_motionManager) {
+        return 0;
+    }
+    if (group == nullptr) {
+        auto collect = [&](bool include_idle_only) {
+            std::vector<std::pair<std::string, size_t>> out;
+            for (const auto& [g, list] : motions_) {
+                const bool is_idle = (g == "Idle");
+                if (include_idle_only != is_idle) continue;
+                for (size_t i = 0; i < list.size(); ++i) {
+                    if (list[i] != nullptr) {
+                        out.emplace_back(g, i);
+                    }
+                }
+            }
+            return out;
+        };
+        auto candidates = collect(false);
+        if (candidates.empty()) {
+            candidates = collect(true);
+        }
+        if (candidates.empty()) {
+            return 0;
+        }
+        size_t chosen = 0;
+        if (candidates.size() > 1) {
+            std::vector<size_t> pool;
+            pool.reserve(candidates.size());
+            for (size_t i = 0; i < candidates.size(); ++i) {
+                if (candidates[i].first != last_random_motion_group_ ||
+                    static_cast<int32_t>(candidates[i].second) != last_random_motion_index_) {
+                    pool.push_back(i);
+                }
+            }
+            const size_t n = pool.empty() ? candidates.size() : pool.size();
+            std::uniform_int_distribution<size_t> dist(0, n - 1);
+            chosen = pool.empty() ? dist(rng_) : pool[dist(rng_)];
+        }
+        const auto& [chosen_group, chosen_index] = candidates[chosen];
+        auto* motion = motions_[chosen_group][chosen_index];
+        _motionManager->StartMotionPriority(motion, false, kPriorityNormal);
+        last_random_motion_group_ = chosen_group;
+        last_random_motion_index_ = static_cast<int32_t>(chosen_index);
+        return 1;
+    }
+
+    if (index < 0) {
+        return StartRandomMotion(group, kPriorityNormal) ? 1 : 0;
+    }
+
+    auto it = motions_.find(group);
+    if (it == motions_.end()) {
+        return 0;
+    }
+    const size_t slot = static_cast<size_t>(index);
+    if (slot >= it->second.size() || it->second[slot] == nullptr) {
+        return 0;
+    }
+    _motionManager->StartMotionPriority(it->second[slot], false, kPriorityNormal);
+    last_random_motion_group_ = group;
+    last_random_motion_index_ = index;
+    return 1;
+}
+
+int32_t FancyL2DModel::SetExpression(const char* name) {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    if (!has_model_ || !_model || !_expressionManager) {
+        return 0;
+    }
+    if (!is_non_empty(name)) {
+        return StartRandomExpression() ? 1 : 0;
+    }
+    return StartExpression(name) ? 1 : 0;
 }
 
 namespace {

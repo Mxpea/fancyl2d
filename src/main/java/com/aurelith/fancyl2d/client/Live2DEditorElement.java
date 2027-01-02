@@ -7,6 +7,9 @@ import de.keksuccino.fancymenu.util.rendering.ui.contextmenu.v2.ContextMenu;
 import de.keksuccino.fancymenu.util.rendering.ui.icon.MaterialIcons;
 import de.keksuccino.fancymenu.util.rendering.ui.tooltip.UITooltip;
 import java.util.Arrays;
+import java.util.Objects;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.Style;
 
@@ -17,6 +20,10 @@ final class Live2DEditorElement extends AbstractEditorElement<Live2DEditorElemen
     private double lastFollow;
     private double lastSway;
     private double lastBlinkRate;
+    private String actionCatalogModelId;
+    private ModelActionCatalog actionCatalog = ModelActionCatalog.EMPTY;
+    private ContextMenu leftActionMenu;
+    private ContextMenu rightActionMenu;
 
     Live2DEditorElement(Live2DElement element, LayoutEditorScreen editor) {
         super(element, editor);
@@ -37,6 +44,7 @@ final class Live2DEditorElement extends AbstractEditorElement<Live2DEditorElemen
                         var before = createSnapshot();
                         element.model = path;
                         saveSnapshot(before);
+                        refreshActionSubmenusIfModelChanged();
                         NativeLive2DInstance.probeAspectRatiosAsync(path, null);
                     }
                 })))
@@ -210,11 +218,25 @@ final class Live2DEditorElement extends AbstractEditorElement<Live2DEditorElemen
     private void addInteractionMenu() {
         var submenu = new ContextMenu();
 
-        addToggleContextMenuEntryTo(submenu, "fancyl2d_interactive", Live2DEditorElement.class,
-                e -> e.element.interactive,
-                (e, enabled) -> e.element.interactive = enabled,
-                "fancyl2d.interactive")
-            .setIcon(MaterialIcons.TOUCH_APP);
+        leftActionMenu = new ContextMenu();
+        rightActionMenu = new ContextMenu();
+        refreshActionSubmenusIfModelChanged();
+
+        submenu.addSubMenuEntry("fancyl2d_left_click_action",
+                Component.translatable("fancyl2d.action.left_click", themedValue(describeAction(element.leftClickAction))),
+                leftActionMenu)
+            .setLabelSupplier((menu, entry) -> Component.translatable("fancyl2d.action.left_click",
+                themedValue(describeAction(element.leftClickAction))))
+            .setTooltipSupplier((menu, entry) -> UITooltip.of(Component.translatable("fancyl2d.action.left_click.hint")))
+            .setIcon(MaterialIcons.LEFT_CLICK);
+
+        submenu.addSubMenuEntry("fancyl2d_right_click_action",
+                Component.translatable("fancyl2d.action.right_click", themedValue(describeAction(element.rightClickAction))),
+                rightActionMenu)
+            .setLabelSupplier((menu, entry) -> Component.translatable("fancyl2d.action.right_click",
+                themedValue(describeAction(element.rightClickAction))))
+            .setTooltipSupplier((menu, entry) -> UITooltip.of(Component.translatable("fancyl2d.action.right_click.hint")))
+            .setIcon(MaterialIcons.RIGHT_CLICK);
 
         submenu.addSeparatorEntry("fancyl2d_interaction_separator");
 
@@ -250,7 +272,164 @@ final class Live2DEditorElement extends AbstractEditorElement<Live2DEditorElemen
             .setIcon(MaterialIcons.TIMER);
 
         rightClickMenu.addSubMenuEntry("fancyl2d_menu_interaction", Component.translatable("fancyl2d.menu.interaction"), submenu)
+            .setTickAction((menu, entry, hovered) -> refreshActionSubmenusIfModelChanged())
             .setIcon(MaterialIcons.CHAT);
+    }
+
+    private void refreshActionSubmenusIfModelChanged() {
+        if (leftActionMenu == null || rightActionMenu == null) {
+            return;
+        }
+        String currentModel = element.model == null ? "" : element.model;
+        if (Objects.equals(actionCatalogModelId, currentModel)) {
+            return;
+        }
+        if (leftActionMenu.isOpen() || rightActionMenu.isOpen()
+            || leftActionMenu.isSubMenuOpen() || rightActionMenu.isSubMenuOpen()) {
+            return;
+        }
+        actionCatalogModelId = currentModel;
+        actionCatalog = ModelActionCatalog.load(Live2DPaths.modelsDir(), currentModel);
+        populateClickActionMenu(leftActionMenu, "fancyl2d_left",
+            () -> element.leftClickAction,
+            action -> element.leftClickAction = action);
+        populateClickActionMenu(rightActionMenu, "fancyl2d_right",
+            () -> element.rightClickAction,
+            action -> element.rightClickAction = action);
+    }
+
+    private void populateClickActionMenu(ContextMenu menu, String prefix,
+                                         Supplier<Live2DClickAction> getter,
+                                         Consumer<Live2DClickAction> setter) {
+        menu.clearEntries();
+        addActionChoice(menu, prefix + "_none", Live2DClickAction.NONE,
+            Component.translatable("fancyl2d.action.none"), null, MaterialIcons.BLOCK, getter, setter);
+        addActionChoice(menu, prefix + "_default", Live2DClickAction.DEFAULT,
+            Component.translatable("fancyl2d.action.default"),
+            Component.translatable("fancyl2d.action.default.hint"), MaterialIcons.TOUCH_APP, getter, setter);
+        addActionChoice(menu, prefix + "_squash_blink", Live2DClickAction.SQUASH_BLINK,
+            Component.translatable("fancyl2d.action.squash_blink"),
+            Component.translatable("fancyl2d.action.squash_blink.hint"), MaterialIcons.COMPRESS, getter, setter);
+        addActionChoice(menu, prefix + "_dialogue", Live2DClickAction.DIALOGUE,
+            Component.translatable("fancyl2d.action.dialogue"),
+            Component.translatable("fancyl2d.action.dialogue.hint"), MaterialIcons.CHAT_BUBBLE, getter, setter);
+
+        menu.addSeparatorEntry(prefix + "_separator");
+
+        var motionMenu = new ContextMenu();
+        if (actionCatalog.hasMotions()) {
+            addActionChoice(motionMenu, prefix + "_motion_random", Live2DClickAction.RANDOM_MOTION,
+                Component.translatable("fancyl2d.action.motion.random"), null, MaterialIcons.SHUFFLE, getter, setter);
+            motionMenu.addSeparatorEntry(prefix + "_motion_separator");
+            var groups = actionCatalog.motionGroups();
+            for (int g = 0; g < groups.size(); g++) {
+                var group = groups.get(g);
+                Component groupLabel = formatGroupName(group.name());
+                if (group.items().size() == 1) {
+                    var item = group.items().getFirst();
+                    Live2DClickAction action = Live2DClickAction.motionItem(group.name(), item.index());
+                    addActionChoice(motionMenu, prefix + "_motion_g" + g + "_i" + item.index(), action,
+                        Component.translatable("fancyl2d.action.motion.single", groupLabel, item.label()),
+                        null, MaterialIcons.PLAY_ARROW, getter, setter);
+                } else {
+                    var groupMenu = new ContextMenu();
+                    Live2DClickAction groupRandom = Live2DClickAction.motionGroup(group.name());
+                    addActionChoice(groupMenu, prefix + "_motion_g" + g + "_random", groupRandom,
+                        Component.translatable("fancyl2d.action.motion.group_random"),
+                        null, MaterialIcons.SHUFFLE, getter, setter);
+                    groupMenu.addSeparatorEntry(prefix + "_motion_g" + g + "_sep");
+                    for (var item : group.items()) {
+                        Live2DClickAction action = Live2DClickAction.motionItem(group.name(), item.index());
+                        addActionChoice(groupMenu, prefix + "_motion_g" + g + "_i" + item.index(), action,
+                            Component.literal("#" + item.index() + " " + item.label()),
+                            null, MaterialIcons.PLAY_ARROW, getter, setter);
+                    }
+                    motionMenu.addSubMenuEntry(prefix + "_motion_g" + g,
+                            Component.translatable("fancyl2d.action.motion.group", groupLabel, group.items().size()),
+                            groupMenu)
+                        .setIcon(MaterialIcons.PLAY_CIRCLE);
+                }
+            }
+        } else {
+            motionMenu.addClickableEntry(prefix + "_motion_empty",
+                    Component.translatable("fancyl2d.action.motion.empty"), (m, e) -> {})
+                .setIsActiveSupplier((m, e) -> false);
+        }
+        menu.addSubMenuEntry(prefix + "_motion", Component.translatable("fancyl2d.action.motion"), motionMenu)
+            .setIcon(MaterialIcons.PLAY_CIRCLE);
+
+        var expressionMenu = new ContextMenu();
+        if (actionCatalog.hasExpressions()) {
+            addActionChoice(expressionMenu, prefix + "_expr_random", Live2DClickAction.RANDOM_EXPRESSION,
+                Component.translatable("fancyl2d.action.expression.random"), null, MaterialIcons.SHUFFLE, getter, setter);
+            expressionMenu.addSeparatorEntry(prefix + "_expr_separator");
+            var expressions = actionCatalog.expressions();
+            for (int i = 0; i < expressions.size(); i++) {
+                String exprName = expressions.get(i);
+                addActionChoice(expressionMenu, prefix + "_expr_" + i, Live2DClickAction.expression(exprName),
+                    Component.literal(exprName), null, MaterialIcons.MOOD, getter, setter);
+            }
+        } else {
+            expressionMenu.addClickableEntry(prefix + "_expr_empty",
+                    Component.translatable("fancyl2d.action.expression.empty"), (m, e) -> {})
+                .setIsActiveSupplier((m, e) -> false);
+        }
+        menu.addSubMenuEntry(prefix + "_expression", Component.translatable("fancyl2d.action.expression"), expressionMenu)
+            .setIcon(MaterialIcons.MOOD);
+    }
+
+    private void addActionChoice(ContextMenu menu, String entryId, Live2DClickAction choice,
+                                 Component baseLabel, Component tooltip,
+                                 de.keksuccino.fancymenu.util.rendering.ui.icon.MaterialIcon icon,
+                                 Supplier<Live2DClickAction> getter,
+                                 Consumer<Live2DClickAction> setter) {
+        var entry = menu.addClickableEntry(entryId, baseLabel, (m, e) -> {
+                if (!Objects.equals(getter.get(), choice)) {
+                    var before = createSnapshot();
+                    setter.accept(choice);
+                    saveSnapshot(before);
+                }
+            })
+            .setLabelSupplier((m, e) -> selectedLabel(Objects.equals(getter.get(), choice), baseLabel))
+            .setIcon(icon);
+        if (tooltip != null) {
+            entry.setTooltipSupplier((m, e) -> UITooltip.of(tooltip));
+        }
+    }
+
+    private Component describeAction(Live2DClickAction action) {
+        if (action == null) {
+            return Component.translatable("fancyl2d.action.none");
+        }
+        return switch (action.kind()) {
+            case NONE -> Component.translatable("fancyl2d.action.none");
+            case DEFAULT -> Component.translatable("fancyl2d.action.default");
+            case SQUASH_BLINK -> Component.translatable("fancyl2d.action.squash_blink");
+            case DIALOGUE -> Component.translatable("fancyl2d.action.dialogue");
+            case MOTION -> {
+                if (action.target() == null) {
+                    yield Component.translatable("fancyl2d.action.motion.random");
+                }
+                Component groupLabel = formatGroupName(action.target());
+                if (action.index() < 0) {
+                    yield Component.translatable("fancyl2d.action.motion.summary_group", groupLabel);
+                }
+                String label = actionCatalog.motionLabel(action.target(), action.index());
+                if (label != null) {
+                    yield Component.translatable("fancyl2d.action.motion.single", groupLabel, label);
+                }
+                yield Component.translatable("fancyl2d.action.motion.summary_item", groupLabel, action.index());
+            }
+            case EXPRESSION -> (action.target() == null || action.target().isEmpty())
+                ? Component.translatable("fancyl2d.action.expression.random")
+                : Component.translatable("fancyl2d.action.expression.summary", action.target());
+        };
+    }
+
+    private static Component formatGroupName(String groupName) {
+        return (groupName == null || groupName.isEmpty())
+            ? Component.translatable("fancyl2d.action.motion.default_group")
+            : Component.literal(groupName);
     }
 
     private void requestFitFrame(boolean useCropped, boolean createOwnSnapshot) {

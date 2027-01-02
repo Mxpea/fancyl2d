@@ -110,7 +110,7 @@ final class Live2DSession implements AutoCloseable {
             entrance.startPose(instance, slideDurationMs);
         }
         drawnArea = drawn && opacity > 0 ? new DrawnArea(Minecraft.getInstance().screen, x, y, width, height) : null;
-        if (drawn && opacity > 0 && owner != null && !owner.inEditor()) {
+        if (drawn && opacity > 0 && owner != null) {
             if (owner.dialogues.isEmpty()) {
                 dialogueState.clearActiveBubble();
             } else {
@@ -122,23 +122,40 @@ final class Live2DSession implements AutoCloseable {
     void replayEntrance() { entranceStarted = false; }
 
     void reactToClick(Screen screen, double mouseX, double mouseY) {
-        if (!settings.interactive()) return;
-        if (owner == null || drawnArea == null || !ready() || !drawnArea.contains(screen, mouseX, mouseY)
-            || !owner.shouldRender() || !owner.isScreenPointVisibleInContainer(mouseX, mouseY)) return;
-        try {
-            float normX = (float) Math.clamp(2.0 * (mouseX - drawnArea.x()) / drawnArea.width() - 1.0, -1.0, 1.0);
-            float normY = (float) Math.clamp(1.0 - 2.0 * (mouseY - drawnArea.y()) / drawnArea.height(), -1.0, 1.0);
-            instance.onTap(normX, normY);
-        } catch (RuntimeException | LinkageError failure) {
-            FancyL2D.LOGGER.warn("Could not send click to Live2D model {}", settings.model(), failure);
-        }
+        if (owner == null) return;
+        performClickAction(owner.leftClickAction, screen, mouseX, mouseY);
     }
 
     void reactToRightClick(Screen screen, double mouseX, double mouseY) {
-        if (owner == null || owner.inEditor() || owner.dialogues.isEmpty() || drawnArea == null || !ready()
-            || !drawnArea.contains(screen, mouseX, mouseY)
+        if (owner == null || owner.inEditor()) return;
+        performClickAction(owner.rightClickAction, screen, mouseX, mouseY);
+    }
+
+    private void performClickAction(Live2DClickAction action, Screen screen, double mouseX, double mouseY) {
+        if (action == null || action.kind() == Live2DClickAction.Kind.NONE) return;
+        if (owner == null || drawnArea == null || !ready() || !drawnArea.contains(screen, mouseX, mouseY)
             || !owner.shouldRender() || !owner.isScreenPointVisibleInContainer(mouseX, mouseY)) return;
-        dialogueState.trigger(owner.dialogues, owner.dialogueMode, owner.dialogueDurationSec);
+        try {
+            switch (action.kind()) {
+                case DEFAULT -> {
+                    float normX = (float) Math.clamp(2.0 * (mouseX - drawnArea.x()) / drawnArea.width() - 1.0, -1.0, 1.0);
+                    float normY = (float) Math.clamp(1.0 - 2.0 * (mouseY - drawnArea.y()) / drawnArea.height(), -1.0, 1.0);
+                    instance.onTap(normX, normY);
+                }
+                case SQUASH_BLINK -> instance.triggerReaction();
+                case DIALOGUE -> {
+                    if (!owner.dialogues.isEmpty()) {
+                        dialogueState.trigger(owner.dialogues, owner.dialogueMode, owner.dialogueDurationSec);
+                    }
+                }
+                case MOTION -> instance.playMotion(action.target(), action.index());
+                case EXPRESSION -> instance.setExpression(action.target());
+                case NONE -> {}
+            }
+        } catch (RuntimeException | LinkageError failure) {
+            FancyL2D.LOGGER.warn("Could not perform click action {} on Live2D model {}",
+                action.serialize(), settings.model(), failure);
+        }
     }
 
     @Override

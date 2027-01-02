@@ -19,7 +19,8 @@ final class Live2DElement extends AbstractElement {
     double sway = Live2DSettings.DEFAULT.sway();
     int fps = Live2DSettings.DEFAULT.fps();
     double blinksPerMinute = Live2DSettings.DEFAULT.blinksPerMinute();
-    boolean interactive = Live2DSettings.DEFAULT.interactive();
+    Live2DClickAction leftClickAction = Live2DClickAction.DEFAULT_LEFT;
+    Live2DClickAction rightClickAction = Live2DClickAction.DEFAULT_RIGHT;
     boolean autoCrop = Live2DSettings.DEFAULT.autoCrop();
     Live2DEntrance entrance = Live2DEntrance.DEFAULT;
     int slideDurationMs = Live2DEntrance.DEFAULT_SLIDE_MS;
@@ -38,7 +39,8 @@ final class Live2DElement extends AbstractElement {
     }
 
     Live2DSettings settings() {
-        return new Live2DSettings(model, scale, follow, idle, sway, fps, blinksPerMinute, interactive, autoCrop);
+        boolean usesDefaultTap = leftClickAction.usesNativeTapFallback() || rightClickAction.usesNativeTapFallback();
+        return new Live2DSettings(model, scale, follow, idle, sway, fps, blinksPerMinute, usesDefaultTap, autoCrop);
     }
 
     boolean inEditor() {

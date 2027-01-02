@@ -301,6 +301,33 @@ FL2D_API int32_t fl2d_on_tap(void* handle, float x, float y) {
     }
 }
 
+FL2D_API int32_t fl2d_trigger_reaction(void* handle) {
+    if (!handle) return 0;
+    try {
+        return static_cast<fl2d::FancyL2DModel*>(handle)->TriggerReaction();
+    } catch (...) {
+        return 0;
+    }
+}
+
+FL2D_API int32_t fl2d_play_motion(void* handle, const char* group, int32_t index) {
+    if (!handle) return 0;
+    try {
+        return static_cast<fl2d::FancyL2DModel*>(handle)->PlayMotion(group, index);
+    } catch (...) {
+        return 0;
+    }
+}
+
+FL2D_API int32_t fl2d_set_expression(void* handle, const char* name) {
+    if (!handle) return 0;
+    try {
+        return static_cast<fl2d::FancyL2DModel*>(handle)->SetExpression(name);
+    } catch (...) {
+        return 0;
+    }
+}
+
 FL2D_API int32_t fl2d_render(void* handle) {
     if (!handle) return -1;
     try {

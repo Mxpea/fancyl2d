@@ -22,7 +22,9 @@ final class Live2DElementBuilder extends ElementBuilder<Live2DElement, Live2DEdi
         element.fps = Live2DSettings.frameRate(input.getValue("live2d_fps"), Live2DSettings.DEFAULT.fps());
         double defaultBlinkRate = element.idle ? Live2DSettings.DEFAULT.blinksPerMinute() : 0;
         element.blinksPerMinute = Live2DSettings.number(input.getValue("live2d_blink_rate"), defaultBlinkRate, 0, 60);
-        element.interactive = deserializeBoolean(Live2DSettings.DEFAULT.interactive(), input.getValue("live2d_interactive"));
+        boolean legacyInteractive = deserializeBoolean(Live2DSettings.DEFAULT.interactive(), input.getValue("live2d_interactive"));
+        element.leftClickAction = Live2DClickAction.resolveLeft(input.getValue("live2d_left_click_action"), legacyInteractive);
+        element.rightClickAction = Live2DClickAction.resolveRight(input.getValue("live2d_right_click_action"));
         element.autoCrop = deserializeBoolean(Live2DSettings.DEFAULT.autoCrop(), input.getValue("live2d_auto_crop"));
         element.entrance = Live2DEntrance.fromId(input.getValue("live2d_entrance"));
         element.slideDurationMs = Live2DEntrance.slideDuration(input.getValue("live2d_slide_duration_ms"),
@@ -42,7 +44,9 @@ final class Live2DElementBuilder extends ElementBuilder<Live2DElement, Live2DEdi
         output.putProperty("live2d_sway", element.sway);
         output.putProperty("live2d_fps", element.fps);
         output.putProperty("live2d_blink_rate", element.blinksPerMinute);
-        output.putProperty("live2d_interactive", element.interactive);
+        output.putProperty("live2d_interactive", element.leftClickAction.kind() != Live2DClickAction.Kind.NONE);
+        output.putProperty("live2d_left_click_action", element.leftClickAction.serialize());
+        output.putProperty("live2d_right_click_action", element.rightClickAction.serialize());
         output.putProperty("live2d_auto_crop", element.autoCrop);
         output.putProperty("live2d_entrance", element.entrance.id);
         output.putProperty("live2d_slide_duration_ms", element.slideDurationMs);

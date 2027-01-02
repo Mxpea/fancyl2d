@@ -51,6 +51,9 @@ final class Fl2dNative implements AutoCloseable {
     private final MethodHandle updateFn;
     private final MethodHandle setDraggingFn;
     private final MethodHandle onTapFn;
+    private final MethodHandle triggerReactionFn;
+    private final MethodHandle playMotionFn;
+    private final MethodHandle setExpressionFn;
     private final MethodHandle renderFn;
     private final MethodHandle destroyModelFn;
     private final MethodHandle shutdownFn;
@@ -80,6 +83,12 @@ final class Fl2dNative implements AutoCloseable {
             FunctionDescriptor.ofVoid(ValueLayout.ADDRESS, ValueLayout.JAVA_FLOAT, ValueLayout.JAVA_FLOAT));
         this.onTapFn = downcall(linker, lookup, "fl2d_on_tap",
             FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_FLOAT, ValueLayout.JAVA_FLOAT));
+        this.triggerReactionFn = downcall(linker, lookup, "fl2d_trigger_reaction",
+            FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS));
+        this.playMotionFn = downcall(linker, lookup, "fl2d_play_motion",
+            FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_INT));
+        this.setExpressionFn = downcall(linker, lookup, "fl2d_set_expression",
+            FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS));
         this.renderFn = downcall(linker, lookup, "fl2d_render",
             FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS));
         this.destroyModelFn = downcallVoid(linker, lookup, "fl2d_destroy_model",
@@ -212,6 +221,42 @@ final class Fl2dNative implements AutoCloseable {
     boolean onTap(MemorySegment handle, float x, float y) {
         try {
             return ((int) onTapFn.invokeExact(handle, x, y)) != 0;
+        } catch (Throwable t) {
+            throw propagate(t);
+        }
+    }
+
+    boolean triggerReaction(MemorySegment handle) {
+        try {
+            return ((int) triggerReactionFn.invokeExact(handle)) != 0;
+        } catch (Throwable t) {
+            throw propagate(t);
+        }
+    }
+
+    boolean playMotion(MemorySegment handle, String group, int index) {
+        try {
+            if (group == null) {
+                return ((int) playMotionFn.invokeExact(handle, MemorySegment.NULL, index)) != 0;
+            }
+            try (Arena call = Arena.ofConfined()) {
+                MemorySegment groupSeg = call.allocateFrom(group, StandardCharsets.UTF_8);
+                return ((int) playMotionFn.invokeExact(handle, groupSeg, index)) != 0;
+            }
+        } catch (Throwable t) {
+            throw propagate(t);
+        }
+    }
+
+    boolean setExpression(MemorySegment handle, String name) {
+        try {
+            if (name == null || name.isEmpty()) {
+                return ((int) setExpressionFn.invokeExact(handle, MemorySegment.NULL)) != 0;
+            }
+            try (Arena call = Arena.ofConfined()) {
+                MemorySegment nameSeg = call.allocateFrom(name, StandardCharsets.UTF_8);
+                return ((int) setExpressionFn.invokeExact(handle, nameSeg)) != 0;
+            }
         } catch (Throwable t) {
             throw propagate(t);
         }
